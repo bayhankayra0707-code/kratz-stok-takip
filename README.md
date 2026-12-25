@@ -4,7 +4,13 @@ Pamukkale Üniversitesi, CENG 409 Sistem Analizi ve Tasarımı dönem projesi.
 
 **Canlı uygulama:** https://script.google.com/macros/s/AKfycbwP-jxN3LSkz4ViROyMAj4B1WSXEvby-B9RL406iN6JT17sPPXEc38UgsYLvWjk5vPN/exec
 
-**Test hesabı:** _Ekip dolduracak (kullanıcı adı ve rol; şifreyi buraya yazmak yerine öğretim elemanına iletin)._
+**Test hesapları** (şifre bu sayfaya yazılmaz, öğretim elemanına ayrıca iletilir):
+
+| Kullanıcı adı | Rol | Yetki alanı |
+|---|---|---|
+| personel.ist1 | Satış Danışmanı | Kadıköy mağazası |
+| mudur.ist1 | Mağaza Müdürü | Kadıköy mağazası |
+| bolge.marmara | Bölge Müdürü | Marmara mağazaları |
 
 ## Özellikler
 
