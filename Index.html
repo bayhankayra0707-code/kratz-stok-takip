@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <?!= include('Stil'); ?>
+</head>
+<body>
+  <header id="ust" class="gizli">
+    <button id="geriBtn" class="ust-btn" onclick="git('ana')" aria-label="Ana ekran">‹</button>
+    <div class="ust-orta">
+      <strong>KRATZ</strong>
+      <span id="kullaniciBilgi" class="soluk"></span>
+    </div>
+    <button class="ust-btn" onclick="cikis()">Çıkış</button>
+  </header>
+
+  <main id="app"><p class="soluk orta">Yükleniyor…</p></main>
+
+  <div id="modal" class="gizli" role="dialog" aria-modal="true">
+    <div class="modal-kutu" id="modalIcerik"></div>
+  </div>
+  <div id="bildirim" class="gizli"></div>
+
+  <?!= include('Uygulama'); ?>
+</body>
+</html>
+

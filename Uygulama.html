@@ -1,0 +1,741 @@
+<script>
+/* =========================================================================
+ * Uygulama.html — İstemci (tarayıcı) tarafı. Tek sayfa uygulama.
+ * GÜVENLİK: Buradaki rol kontrolleri yalnızca ekran düzeni içindir.
+ * Asıl yetki kontrolü sunucuda (Kod.gs → api) yapılır; tarayıcıya güvenilmez.
+ * ========================================================================= */
+
+const S = {
+  token: sessionStorage.getItem('ms_token'),
+  veri: JSON.parse(sessionStorage.getItem('ms_veri') || 'null'),
+  ekran: 'ana', arg: null,
+  urunler: {},        // aramada gelen ürünler (kod → ürün)
+  formIstekId: null   // açık formun istek kimliği — başarıya kadar sabit (çift kayıt koruması)
+};
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uuid = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'r' + Date.now() + Math.random().toString(16).slice(2);
+const rol = () => S.veri && S.veri.kullanici.rol;
+const rolde = (...r) => r.indexOf(rol()) >= 0;
+const yoneticiMi = () => rolde('ADMIN', 'BOLGE', 'MUDUR'); // onay yetkili roller (Config.gs YONETICI_ROLLER)
+const ROL_ADI = { ADMIN: 'Admin', BOLGE: 'Bölge Müdürü', MUDUR: 'Müdür', PERSONEL: 'Satış Danışmanı', DEPO: 'Depo Görevlisi', ONLINE: 'Online Operasyon', DENETCI: 'İç Denetçi' };
+const tarih = (t) => t ? new Date(t).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+const bedenEt = (b) => String(b) === 'STD' ? 'Tek beden' : 'Beden ' + b;
+/** Ürün fotoğrafı; yoksa ya da yüklenemezse renkli baş harf gösterilir. */
+const gorsel = (u, sinif) => `<div class="foto ${sinif || ''}" data-h="${esc(String(u.urunAdi || '?').charAt(0))}">${u.gorsel ? `<img src="${esc(u.gorsel)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</div>`;
+const lokAd = (id) => { const l = (S.veri.lokasyonlar || []).find((x) => x.lokasyonId === id); return l ? l.ad : id; };
+
+const TUR_ADI = {
+  ACILIS: 'Açılış', GIRIS: 'Mal kabul', IADE_GIRIS: 'Müşteri iadesi', SATIS_CIKIS: 'Mağaza satışı', ONLINE_CIKIS: 'Online sipariş',
+  FIRE_CIKIS: 'Fire/imha', RAF_TRANSFER_CIKIS: 'Raf transferi (−)', RAF_TRANSFER_GIRIS: 'Raf transferi (+)', TRANSFER_CIKIS: 'Transfer gönderildi',
+  TRANSFER_GIRIS: 'Transfer teslim alındı', TRANSFER_IADE: 'Transfer reddi (iade)', SAYIM_DUZELTME: 'Sayım düzeltmesi'
+};
+
+// ------------------------------------------------------------------ Sunucu iletişimi
+/** google.script.run'ı Promise + zaman aşımı ile sarar. (Senaryo S4) */
+function sunucu(fn, ...args) {
+  return new Promise((resolve, reject) => {
+    let bitti = false;
+    const z = setTimeout(() => {
+      if (bitti) return; bitti = true;
+      reject({ code: 'ZAMAN_ASIMI', message: 'Sunucu 30 sn içinde yanıt vermedi. İşlem kaydedilmiş olabilir: ana ekrandaki "Tekrar gönder" güvenlidir, çift kayıt oluşmaz.' });
+    }, 30000);
+    google.script.run
+      .withSuccessHandler((r) => { if (bitti) return; bitti = true; clearTimeout(z); resolve(r); })
+      .withFailureHandler(() => { if (bitti) return; bitti = true; clearTimeout(z); reject({ code: 'BAGLANTI', message: 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin; işlem tekrar gönderilirse çift kayıt oluşmaz.' }); })
+      [fn](...args);
+  });
+}
+async function api(islem, payload) {
+  const r = await sunucu('api', islem, S.token, payload || {});
+  if (!r.ok) throw r;
+  return r.data;
+}
+
+/** Stok değiştiren işlemleri gönderir: buton kilitlenir, istek "bekleyen" olarak saklanır. (S3, S4) */
+async function islemGonder(islem, payload, btn) {
+  payload.istekId = payload.istekId || uuid();
+  localStorage.setItem('ms_bekleyen', JSON.stringify({ islem, payload, zaman: Date.now(), kullanici: S.veri.kullanici.kullaniciId }));
+  const eski = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Kaydediliyor…'; }
+  try {
+    const r = await api(islem, payload);
+    localStorage.removeItem('ms_bekleyen');
+    return r;
+  } catch (e) {
+    if (e.code !== 'BAGLANTI' && e.code !== 'ZAMAN_ASIMI') localStorage.removeItem('ms_bekleyen'); // sunucu cevap verdi = durum belli
+    throw e;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = eski; }
+  }
+}
+
+function hataHTML(e) {
+  let h = `<div class="hata"><strong>${esc(e.message || 'Hata')}</strong>`;
+  const d = e.detay || {};
+  if (d.alternatifler && d.alternatifler.length) {
+    h += `<div style="margin-top:8px">Bu ürünün bulunduğu diğer yerler:</div><table>` +
+      d.alternatifler.map((a) => `<tr><td>${esc(a.lokasyonAdi)}${a.ayniLokasyon ? ' <b>(bu şube)</b>' : ''}</td><td>${esc(a.rafKodu)}</td><td class="sayi">${a.miktar}</td></tr>`).join('') + '</table>';
+  }
+  return h + '</div>';
+}
+function hataGoster(e, kutu) {
+  if (e && e.code === 'OTURUM_YOK') { taslakKaydet(); oturumuKapat(e.message); return; }
+  if (kutu) kutu.innerHTML = hataHTML(e); else bildir(e.message || 'Hata');
+}
+function bildir(m) { const b = $('#bildirim'); b.textContent = m; b.classList.remove('gizli'); clearTimeout(bildir.z); bildir.z = setTimeout(() => b.classList.add('gizli'), 3500); }
+function modalAc(html) { $('#modalIcerik').innerHTML = html; $('#modal').classList.remove('gizli'); }
+function modalKapat() { $('#modal').classList.add('gizli'); }
+/** Tarayıcının prompt/confirm pencereleri yerine uygulama içi soru: metinli ise girilen metni, değilse true döner; vazgeçilirse null. */
+function sor(baslik, mesaj, metinli) {
+  return new Promise((coz) => {
+    modalAc(`<h3>${esc(baslik)}</h3><p>${esc(mesaj)}</p>${metinli ? '<div class="alan"><input id="sorMetin" maxlength="200"></div>' : ''}
+      <div class="satir"><button class="ikincil" id="sorHayir">Vazgeç</button><button class="birincil" id="sorEvet">Tamam</button></div>`);
+    const bitir = (v) => { modalKapat(); coz(v); };
+    $('#sorHayir').onclick = () => bitir(null);
+    $('#sorEvet').onclick = () => { if (!metinli) return bitir(true); const v = $('#sorMetin').value.trim(); if (v) bitir(v); else $('#sorMetin').focus(); };
+    if (metinli) $('#sorMetin').focus();
+  });
+}
+
+// ------------------------------------------------------------------ Oturum
+function girisEkrani(mesaj) {
+  $('#ust').classList.add('gizli');
+  $('#app').innerHTML = `
+    <div class="giris-kap"><div class="kart">
+      <div class="marka"><div class="marka-logo">K</div><div><div class="marka-ad">KRATZ</div><span class="marka-alt">Mağaza ve depo stok takip · personel girişi</span></div></div>
+      ${mesaj ? `<div class="uyari-kutu">${esc(mesaj)}</div>` : ''}
+      <form onsubmit="event.preventDefault(); girisYap(this)">
+        <div class="alan"><label for="kAdi">Kullanıcı adı</label><input id="kAdi" autocomplete="username" autocapitalize="none" required></div>
+        <div class="alan"><label for="kSifre">Şifre</label><input id="kSifre" type="password" autocomplete="current-password" required></div>
+        <div id="girisHata"></div>
+        <button class="birincil" type="submit">Giriş yap</button>
+      </form>
+      <div class="satir" style="margin-top:12px">
+        <button class="ikincil" type="button" onclick="kodluSifreEkrani('AKTIVASYON')">Yeni personelim<br><small>Hesabımı oluştur</small></button>
+        <button class="ikincil" type="button" onclick="kodluSifreEkrani('SIFIRLAMA')">Şifremi<br><small>unuttum</small></button>
+      </div>
+    </div></div>`;
+}
+async function girisYap(form) {
+  const btn = form.querySelector('button'); btn.disabled = true;
+  try {
+    const r = await sunucu('girisYap', $('#kAdi').value, $('#kSifre').value);
+    if (!r.ok) throw r;
+    oturumuBaslat(r.data);
+  } catch (e) { $('#girisHata').innerHTML = hataHTML(e); }
+  finally { btn.disabled = false; }
+}
+function oturumuBaslat(d) {
+  S.token = d.token; S.veri = d.veri;
+  sessionStorage.setItem('ms_token', S.token); sessionStorage.setItem('ms_veri', JSON.stringify(S.veri));
+  ustBilgi();
+  taslakGeriYukle() || git('ana');
+}
+
+/**
+ * Oturumsuz iki ekran tek fonksiyonda:
+ *  AKTIVASYON → yeni personel, şirketin verdiği kullanıcı adı + aktivasyon kodu ile kendi şifresini belirler.
+ *  SIFIRLAMA  → şifresini unutan personel, müdürden aldığı sıfırlama koduyla yeni şifre belirler.
+ * Kodu olmayan (personel olmayan) biri iki ekranı da kullanamaz.
+ */
+function kodluSifreEkrani(tur) {
+  const yeni = tur === 'AKTIVASYON';
+  $('#ust').classList.add('gizli');
+  $('#app').innerHTML = `
+    <div class="kart" style="margin-top:4vh">
+      <div class="marka"><div class="marka-logo">K</div><div><div class="marka-ad" style="font-size:1.3rem">KRATZ</div><span class="marka-alt">${yeni ? 'Hesabımı oluştur' : 'Şifremi unuttum'}</span></div></div>
+      <div class="uyari-kutu" style="color:var(--metin)">${yeni
+        ? 'İşe girişte şirketten size <b>kullanıcı adı (personel no, ör. ms26001)</b> ve <b>aktivasyon kodu</b> verilir. Bu ikisiyle kendi şifrenizi belirleyin. Kodunuz yoksa ya da süresi dolduysa mağaza müdürünüze başvurun.'
+        : 'Mağaza müdürünüzden <b>şifre sıfırlama kodu</b> isteyin (Personel Yönetimi → Şifre sıfırlama kodu). Kod 24 saat geçerlidir. Kilitlenen hesaplar da bu yolla açılır.'}</div>
+      <form onsubmit="event.preventDefault(); kodluSifreGonder('${tur}', this)">
+        <div class="alan"><label for="kkAdi">Kullanıcı adı (personel no)</label><input id="kkAdi" autocomplete="username" autocapitalize="none" required placeholder="ms26001"></div>
+        <div class="alan"><label for="kkKod">${yeni ? 'Aktivasyon kodu' : 'Şifre sıfırlama kodu'}</label><input id="kkKod" autocomplete="one-time-code" autocapitalize="characters" required placeholder="XXXX-XXXX"></div>
+        <div class="alan"><label for="kkSifre">Yeni şifre</label><input id="kkSifre" type="password" autocomplete="new-password" required oninput="sifreIpucu()"></div>
+        <div class="alan"><label for="kkSifre2">Yeni şifre (tekrar)</label><input id="kkSifre2" type="password" autocomplete="new-password" required oninput="sifreIpucu()"></div>
+        <div id="sifreKural" class="soluk" style="margin:-6px 0 12px"></div>
+        <div id="kkHata"></div>
+        <button class="birincil" type="submit">${yeni ? 'Hesabımı oluştur ve giriş yap' : 'Şifremi yenile ve giriş yap'}</button>
+      </form>
+      <button class="ikincil" style="width:100%; margin-top:10px" onclick="girisEkrani()">‹ Giriş ekranına dön</button>
+    </div>`;
+  sifreIpucu();
+}
+/** Şifre kurallarını yazarken gösterir (asıl kontrol sunucuda: Hesap.gs → sifreKuraliKontrol_). */
+function sifreIpucu() {
+  const s = $('#kkSifre').value, s2 = $('#kkSifre2').value, ad = $('#kkAdi').value.trim().toLowerCase();
+  const kurallar = [
+    [s.length >= 8, 'En az 8 karakter'],
+    [/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(s) && /[0-9]/.test(s), 'En az bir harf ve bir rakam'],
+    [!ad || !s || s.toLowerCase().indexOf(ad) < 0, 'Kullanıcı adınızı içermesin'],
+    [s.length > 0 && s === s2, 'İki şifre aynı']
+  ];
+  $('#sifreKural').innerHTML = kurallar.map((k) => `<div style="color:${k[0] ? 'var(--basari)' : 'var(--soluk)'}">${k[0] ? '✔' : '○'} ${k[1]}</div>`).join('');
+  return kurallar.every((k) => k[0]);
+}
+async function kodluSifreGonder(tur, form) {
+  if (!sifreIpucu()) return $('#kkHata').innerHTML = hataHTML({ message: 'Şifre kurallarının hepsini sağlayın.' });
+  const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    const r = await sunucu(tur === 'AKTIVASYON' ? 'hesapEtkinlestir' : 'sifreSifirla', $('#kkAdi').value, $('#kkKod').value, $('#kkSifre').value);
+    if (!r.ok) throw r;
+    sessionStorage.removeItem('ms_taslak');
+    oturumuBaslat(r.data);
+    bildir(r.data.mesaj);
+  } catch (e) { $('#kkHata').innerHTML = hataHTML(e); }
+  finally { btn.disabled = false; }
+}
+function oturumuKapat(mesaj) {
+  S.token = null; S.veri = null; sessionStorage.removeItem('ms_token'); sessionStorage.removeItem('ms_veri');
+  girisEkrani(mesaj);
+}
+function cikis() { sunucu('cikisYap', S.token).catch(() => {}); sessionStorage.removeItem('ms_taslak'); oturumuKapat('Çıkış yapıldı.'); }
+function ustBilgi() {
+  const k = S.veri.kullanici;
+  $('#ust').classList.remove('gizli');
+  $('#kullaniciBilgi').textContent = `${k.adSoyad} · ${ROL_ADI[k.rol] || k.rol}${k.lokasyonlar.length ? ' · ' + k.lokasyonlar.join(', ') : ' · Tüm lokasyonlar'}`;
+}
+
+/** Oturum düşerse doldurulmuş form kaybolmasın. (Senaryo E2) */
+function taslakKaydet() {
+  const alanlar = {};
+  document.querySelectorAll('#app input[id], #app select[id], #app textarea[id]').forEach((el) => { alanlar[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+  sessionStorage.setItem('ms_taslak', JSON.stringify({ ekran: S.ekran, arg: S.arg, alanlar, istekId: S.formIstekId }));
+}
+function taslakGeriYukle() {
+  const t = JSON.parse(sessionStorage.getItem('ms_taslak') || 'null');
+  sessionStorage.removeItem('ms_taslak');
+  if (!t || t.ekran === 'ana') return false;
+  git(t.ekran, t.arg);
+  S.formIstekId = t.istekId || S.formIstekId;
+  document.querySelectorAll('#app input[id], #app select[id], #app textarea[id]').forEach((el) => {
+    if (!(el.id in t.alanlar)) return;
+    if (el.type === 'checkbox') el.checked = t.alanlar[el.id]; else el.value = t.alanlar[el.id];
+    el.dispatchEvent(new Event('change'));
+  });
+  if (t.alanlar.urunKodu) { $('#urunQ').value = t.alanlar.urunKodu; urunBul(); }
+  bildir('Oturum yenilendi; formunuz geri yüklendi. Kontrol edip gönderin.');
+  return true;
+}
+
+// ------------------------------------------------------------------ Yönlendirme
+function git(ekran, arg) {
+  if (!S.token || !S.veri) return girisEkrani();
+  S.ekran = ekran; S.arg = arg || null;
+  $('#geriBtn').style.visibility = ekran === 'ana' ? 'hidden' : 'visible';
+  const E = { ana: anaEkran, ara: araEkrani, urunler: urunListesiEkrani, personel: personelEkrani, urun: urunDetayEkrani, giris: () => formEkrani('giris'), cikis: () => formEkrani('cikis'),
+    sayim: () => formEkrani('sayim'), transfer: transferEkrani, sayimOnay: sayimOnayEkrani, gecmis: gecmisEkrani, uyarilar: uyariEkrani, tutarlilik: tutarlilikEkrani };
+  S.formIstekId = uuid();
+  (E[ekran] || anaEkran)(arg);
+  window.scrollTo(0, 0);
+}
+
+// ------------------------------------------------------------------ Ana ekran
+function anaEkran() {
+  const kutu = (ekran, ikon, ad, rozet) => `<button class="kutucuk" onclick="git('${ekran}')"><span>${ikon}</span>${ad}${rozet ? `<i class="rozet" id="${rozet}"></i>` : ''}</button>`;
+  let k = kutu('ara', '🔎', 'Ürün Ara / Stok Sorgula') + kutu('urunler', '👕', 'Ürün Listesi');
+  if (rolde('ADMIN', 'BOLGE', 'MUDUR', 'PERSONEL', 'DEPO')) k += kutu('giris', '📥', rolde('DEPO') ? 'Mal Kabul / İade Girişi' : 'Stok Girişi');
+  if (rolde('ADMIN', 'BOLGE', 'MUDUR', 'PERSONEL')) k += kutu('cikis', '📤', 'Stok Çıkışı');
+  if (rolde('ADMIN', 'BOLGE', 'MUDUR', 'PERSONEL', 'DEPO')) k += kutu('transfer', '🔁', 'Transfer', 'rzTransfer') + kutu('sayim', '📋', 'Sayım');
+  if (rolde('ONLINE')) k += kutu('cikis', '📦', 'Online Sipariş Çıkışı') + kutu('giris', '↩️', 'Online İade Girişi');
+  if (yoneticiMi()) k += kutu('sayimOnay', '✅', 'Sayım Onayları');
+  if (yoneticiMi() || rolde('DENETCI')) k += kutu('uyarilar', '⚠️', 'Uyarılar', 'rzUyari');
+  if (yoneticiMi()) k += kutu('personel', '👥', 'Personel Yönetimi');
+  k += kutu('gecmis', '🕘', 'Hareket Geçmişi');
+  if (rolde('ADMIN', 'DENETCI')) k += kutu('tutarlilik', '🧮', 'Veri Tutarlılık Kontrolü');
+
+  const b = JSON.parse(localStorage.getItem('ms_bekleyen') || 'null');
+  const bekleyen = b && b.kullanici === S.veri.kullanici.kullaniciId ? `
+    <div class="uyari-kutu"><strong>Sonucu belirsiz bir işleminiz var</strong> (${esc(b.islem)}, ${tarih(b.zaman)}).
+      Bağlantı koptuğu için kaydedilip kaydedilmediği bilinmiyor. Tekrar göndermek güvenlidir — sunucu aynı isteği iki kez işlemez.
+      <div class="satir" style="margin-top:8px"><button class="ikincil" onclick="bekleyeniGonder(this)">Tekrar gönder</button><button class="tehlike" onclick="localStorage.removeItem('ms_bekleyen'); git('ana')">Yok say</button></div>
+      <div id="bekleyenSonuc"></div></div>` : '';
+  const ku = S.veri.kullanici;
+  $('#app').innerHTML = `${bekleyen}<div class="karsilama">
+      <div class="karsilama-ust">${new Date().toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+      <div class="karsilama-ad">Merhaba, ${esc(String(ku.adSoyad).split(' ')[0])} 👋</div>
+      <div class="karsilama-alt">${esc(ROL_ADI[ku.rol] || ku.rol)} · ${esc(ku.lokasyonlar.length ? ku.lokasyonlar.map(lokAd).join(', ') : 'Tüm lokasyonlar')}</div></div>
+    <h3 class="bolum">Ne yapmak istiyorsun?</h3><div class="izgara">${k}</div>`;
+
+  if (yoneticiMi() || rolde('DENETCI')) api('uyariListesi', {}).then((u) => { const r = $('#rzUyari'); if (r && u.length) r.textContent = u.length; }).catch(() => {});
+  if (rolde('ADMIN', 'BOLGE', 'MUDUR', 'PERSONEL', 'DEPO')) api('transferListesi', {}).then((t) => { const n = t.filter((x) => x.gelen).length; const r = $('#rzTransfer'); if (r && n) r.textContent = n; }).catch((e) => hataGoster(e));
+}
+async function bekleyeniGonder(btn) {
+  const b = JSON.parse(localStorage.getItem('ms_bekleyen'));
+  try {
+    const r = await islemGonder(b.islem, b.payload, btn);
+    $('#bekleyenSonuc').innerHTML = `<div class="basari">${esc(r.mesaj)}</div>`;
+    setTimeout(() => git('ana'), 2500);
+  } catch (e) { hataGoster(e, $('#bekleyenSonuc')); }
+}
+
+// ------------------------------------------------------------------ Ürün seçici (tüm formlarda ortak)
+function urunSeciciHTML() {
+  return `<div class="alan"><label for="urunQ">Ürün (kod, barkod veya ad)</label>
+    <div class="satir"><input id="urunQ" placeholder="örn. TSH-001-SYH-M" autocomplete="off" autocapitalize="characters"
+      onkeydown="if(event.key==='Enter'){event.preventDefault();urunBul()}"><button type="button" class="ikincil" onclick="urunBul()">Bul</button></div>
+    <div id="urunSonuc"></div><input type="hidden" id="urunKodu"></div>`;
+}
+async function urunBul(hedefDetay) {
+  const q = $('#urunQ').value.trim(); const kutu = $('#urunSonuc');
+  if ($('#urunKodu')) $('#urunKodu').value = '';
+  kutu.innerHTML = '<p class="soluk">Aranıyor…</p>';
+  try {
+    const r = await api('urunAra', { q });
+    [...r.urunler, ...r.benzerler].forEach((u) => { S.urunler[u.urunKodu] = u; });
+    const satir = (u) => `<button type="button" class="liste-oge urun-satir" onclick="${hedefDetay ? `git('urun','${esc(u.urunKodu)}')` : `urunSec('${esc(u.urunKodu)}')`}">
+        ${gorsel(u, 'kucuk-foto')}<span><strong>${esc(u.urunAdi)}</strong> ${u.aktif ? '' : '<span class="rozet">PASİF</span>'}<br><span class="soluk">${esc(u.renk)} · ${esc(bedenEt(u.beden))} · ${esc(u.urunKodu)}</span></span></button>`;
+    if (!r.urunler.length) {
+      kutu.innerHTML = `<div class="hata">“${esc(q)}” ile eşleşen ürün bulunamadı. Kodu kontrol edin.${r.benzerler.length ? ' Bunlardan biri mi?' : ''}</div>` + r.benzerler.map(satir).join('');
+    } else if (r.urunler.length === 1 && !hedefDetay) {
+      urunSec(r.urunler[0].urunKodu);
+    } else {
+      kutu.innerHTML = r.urunler.map(satir).join('');
+    }
+  } catch (e) { hataGoster(e, kutu); }
+}
+/** Renk/beden büyük gösterilir: yanlış varyant seçimini (M yerine L) azaltır. (Senaryo S6) */
+function urunSec(kod) {
+  const u = S.urunler[kod];
+  $('#urunKodu').value = kod; $('#urunQ').value = kod;
+  $('#urunSonuc').innerHTML = `<div class="urun-kart fotolu">${gorsel(u, 'kart-foto')}<div><strong>${esc(u.urunAdi)}</strong> <span class="soluk">${esc(u.urunKodu)}</span>
+    ${u.kategori ? `<div class="soluk">${esc(u.kategori)}${u.altKategori ? ' › ' + esc(u.altKategori) : ''}</div>` : '<br>'}
+    <span class="varyant">${esc(u.renk)}</span><span class="varyant">${esc(bedenEt(u.beden))}</span>
+    ${u.aktif ? '' : '<div class="hata">Bu ürün pasif (satıştan kaldırılmış). Yalnızca sayım yapılabilir.</div>'}
+    ${u.koliIciAdet ? `<div class="soluk">1 koli = ${u.koliIciAdet} adet</div>` : ''}<div id="rafStok"></div></div></div>`;
+  rafStokGoster();
+}
+/** Seçili lokasyonda ürünün hangi rafta kaç adet olduğunu gösterir. */
+async function rafStokGoster() {
+  const kod = $('#urunKodu') && $('#urunKodu').value; const lokEl = $('#lokasyon') || $('#kaynakLok');
+  const kutu = $('#rafStok'); if (!kod || !lokEl || !kutu) return;
+  try {
+    const r = await api('stokSorgula', { urunKodu: kod });
+    const s = r.satirlar.filter((x) => x.lokasyonId === lokEl.value);
+    kutu.innerHTML = s.length ? '<div class="soluk" style="margin-top:6px">Bu lokasyonda: ' + s.map((x) => `${esc(x.rafKodu)}: <b>${x.miktar}</b>`).join(' · ') + '</div>'
+      : '<div class="soluk" style="margin-top:6px">Bu lokasyonda stok yok.</div>';
+  } catch (e) { /* bilgi amaçlı; sessiz geç */ }
+}
+
+function lokSecenek(sadeceYetkili, filtre) {
+  return S.veri.lokasyonlar.filter((l) => (!sadeceYetkili || l.yetkili) && (!filtre || filtre(l)))
+    .map((l) => `<option value="${esc(l.lokasyonId)}">${esc(l.lokasyonId)} — ${esc(l.ad)}</option>`).join('');
+}
+function rafSecenek(lokId) {
+  return S.veri.raflar.filter((r) => r.lokasyonId === lokId).map((r) => `<option value="${esc(r.rafId)}">${esc(r.rafKodu)} (${esc(r.tur)})</option>`).join('');
+}
+
+// ------------------------------------------------------------------ Giriş / Çıkış / Sayım formu
+const FORM = {
+  giris: { baslik: 'Stok Girişi', islem: 'stokGiris', birim: true,
+    turler: () => rolde('ONLINE') ? [['IADE_GIRIS', 'Online müşteri iadesi']] : [['GIRIS', 'Mal kabul (tedarikçi / üretim)'], ['IADE_GIRIS', 'Müşteri iadesi']] },
+  cikis: { baslik: 'Stok Çıkışı', islem: 'stokCikis', birim: true,
+    turler: () => rolde('ONLINE') ? [['ONLINE_CIKIS', 'Online sipariş']]
+      : !yoneticiMi() ? [['SATIS_CIKIS', 'Mağaza satışı'], ['ONLINE_CIKIS', 'Online sipariş (Merkez Depo)']]
+        : [['SATIS_CIKIS', 'Mağaza satışı'], ['ONLINE_CIKIS', 'Online sipariş (Merkez Depo)'], ['FIRE_CIKIS', 'Fire / hasarlı imha']] },
+  sayim: { baslik: 'Sayım / Stok Farkı', islem: 'sayimGir', birim: false, turler: () => [] }
+};
+
+function formEkrani(tip) {
+  const f = FORM[tip];
+  const turler = f.turler();
+  $('#app').innerHTML = `<h2>${f.baslik}</h2><div class="kart"><form id="islemForm" onsubmit="event.preventDefault(); formOnay('${tip}')">
+    ${urunSeciciHTML()}
+    ${turler.length ? `<div class="alan"><label for="tur">İşlem türü</label><select id="tur">${turler.map((t) => `<option value="${t[0]}">${t[1]}</option>`).join('')}</select></div>` : ''}
+    <div class="satir">
+      <div class="alan"><label for="lokasyon">Lokasyon</label><select id="lokasyon" onchange="$('#raf').innerHTML=rafSecenek(this.value); rafStokGoster()">${lokSecenek(true)}</select></div>
+      <div class="alan"><label for="raf">Raf</label><select id="raf"></select></div>
+    </div>
+    <div class="satir">
+      <div class="alan"><label for="miktar">${tip === 'sayim' ? 'Sayılan miktar (adet)' : 'Miktar'}</label><input id="miktar" type="number" inputmode="numeric" min="${tip === 'sayim' ? 0 : 1}" step="1" required></div>
+      ${f.birim ? `<div class="alan"><label for="birim">Birim</label><select id="birim"><option value="ADET">Adet</option><option value="KOLI">Koli</option></select></div>` : ''}
+    </div>
+    ${tip !== 'sayim' ? `<div class="alan"><label for="referans">İrsaliye / sipariş / fiş no</label><input id="referans" placeholder="örn. SIP-2026-001234"></div>` : ''}
+    ${tip === 'giris' ? `<div class="alan"><label><input type="checkbox" id="hasarli">Ürün hasarlı (yalnızca İADE rafına alınır)</label></div>` : ''}
+    ${yoneticiMi() && tip !== 'sayim' ? `<div class="alan"><label><input type="checkbox" id="buyukMiktar">Tek işlem sınırını (${S.veri.ayar.maksTekIslem} adet) aşmayı onaylıyorum</label></div>` : ''}
+    <div class="alan"><label for="aciklama">Açıklama</label><textarea id="aciklama" rows="2"></textarea></div>
+    <div id="formSonuc"></div>
+    <button class="birincil" type="submit">Devam</button>
+  </form></div>`;
+  const lok = $('#lokasyon');
+  if (rolde('ONLINE') || (tip === 'cikis' && $('#tur') && $('#tur').value === 'ONLINE_CIKIS')) {
+    const mrk = S.veri.lokasyonlar.find((l) => l.tur === 'MERKEZ_DEPO' && l.yetkili); if (mrk) lok.value = mrk.lokasyonId;
+  }
+  $('#raf').innerHTML = rafSecenek(lok.value);
+}
+
+function formVerisi(tip) {
+  const v = (id) => ($('#' + id) ? ($('#' + id).type === 'checkbox' ? $('#' + id).checked : $('#' + id).value.trim()) : undefined);
+  const p = { urunKodu: v('urunKodu'), lokasyonId: v('lokasyon'), rafId: v('raf'), aciklama: v('aciklama') };
+  if (tip === 'sayim') p.sayilanMiktar = v('miktar');
+  else Object.assign(p, { miktar: v('miktar'), birim: v('birim'), tur: v('tur'), referans: v('referans'), hasarli: v('hasarli') === true, buyukMiktarOnayi: v('buyukMiktar') === true });
+  return p;
+}
+
+/** Göndermeden önce özet + onay: yanlış ürün/raf/birim seçimini yakalamak için. */
+function formOnay(tip) {
+  const p = formVerisi(tip); const kutu = $('#formSonuc');
+  if (!p.urunKodu) return kutu.innerHTML = hataHTML({ message: 'Önce ürünü arayıp seçin.' });
+  const u = S.urunler[p.urunKodu];
+  const adet = p.birim === 'KOLI' ? Number(p.miktar) * (u.koliIciAdet || 0) : Number(p.miktar || p.sayilanMiktar);
+  const raf = S.veri.raflar.find((r) => r.rafId === p.rafId);
+  modalAc(`<h3>${FORM[tip].baslik} — onaylıyor musunuz?</h3>
+    <div class="urun-kart fotolu">${gorsel(u, 'kart-foto')}<div><strong>${esc(u.urunAdi)}</strong><br><span class="varyant">${esc(u.renk)}</span><span class="varyant">${esc(bedenEt(u.beden))}</span></div></div>
+    <table style="margin:10px 0">
+      ${p.tur ? `<tr><th>İşlem</th><td>${esc(TUR_ADI[p.tur])}</td></tr>` : ''}
+      <tr><th>Lokasyon / Raf</th><td>${esc(lokAd(p.lokasyonId))} / <b>${esc(raf ? raf.rafKodu : '')}</b></td></tr>
+      <tr><th>Miktar</th><td><b>${isFinite(adet) ? adet : '?'} adet</b>${p.birim === 'KOLI' ? ` (${esc(p.miktar)} koli)` : ''}</td></tr>
+      ${p.referans ? `<tr><th>Referans</th><td>${esc(p.referans)}</td></tr>` : ''}
+    </table>
+    <div id="modalSonuc"></div>
+    <div class="satir"><button class="ikincil" onclick="modalKapat()">Düzelt</button><button class="birincil" id="onayBtn" onclick="formGonder('${tip}', this)">Onayla ve kaydet</button></div>`);
+}
+async function formGonder(tip, btn) {
+  const p = formVerisi(tip); p.istekId = S.formIstekId;
+  try {
+    const r = await islemGonder(FORM[tip].islem, p, btn);
+    modalKapat();
+    S.formIstekId = uuid(); // yeni işlem = yeni kimlik
+    $('#formSonuc').innerHTML = `<div class="${r.tekrar ? 'uyari-kutu' : 'basari'}">✔ ${esc(r.mesaj)}</div>` + (r.kritikUyari ? `<div class="uyari-kutu">⚠️ ${esc(r.kritikUyari)}</div>` : '');
+    $('#miktar').value = ''; if ($('#referans')) $('#referans').value = '';
+    rafStokGoster();
+  } catch (e) {
+    if (e.code === 'OTURUM_YOK') { modalKapat(); return hataGoster(e); }
+    $('#modalSonuc').innerHTML = hataHTML(e);
+  }
+}
+
+// ------------------------------------------------------------------ Arama / ürün detayı
+function araEkrani() {
+  $('#app').innerHTML = `<h2>Ürün Ara / Stok Sorgula</h2><div class="kart">${urunSeciciHTML()}</div>`;
+  $('#urunQ').setAttribute('onkeydown', "if(event.key==='Enter'){event.preventDefault();urunBul(true)}");
+  $('#urunQ').nextElementSibling.setAttribute('onclick', 'urunBul(true)');
+  $('#urunQ').focus();
+}
+async function urunDetayEkrani(kod) {
+  $('#app').innerHTML = '<p class="soluk">Yükleniyor…</p>';
+  try {
+    const r = await api('stokSorgula', { urunKodu: kod });
+    const u = r.urun;
+    $('#app').innerHTML = `<div class="urun-vitrin">${gorsel(u, 'vitrin-foto')}<div class="vitrin-yazi"><h2>${esc(u.urunAdi)}</h2></div></div>
+      <div class="urun-kart"><span class="soluk">${esc(u.kategori)}${u.altKategori ? ' › ' + esc(u.altKategori) : ''} · ${esc(u.urunKodu)} · Barkod ${esc(u.barkod)}</span><br>
+        <span class="varyant">${esc(u.renk)}</span><span class="varyant">${esc(bedenEt(u.beden))}</span>${u.aktif ? '' : ' <span class="rozet">PASİF</span>'}
+        <p>Toplam: <b>${r.toplam}</b> adet · Satılabilir: <b>${r.satilabilirToplam}</b> · Kritik seviye (mağaza): ${u.kritikSeviye}</p></div>
+      <h3>Konumlar</h3><div class="kart tablo-kap"><table><tr><th>Lokasyon</th><th>Raf</th><th class="sayi">Adet</th></tr>
+        ${r.satirlar.map((s) => `<tr class="${s.benim ? 'benim' : ''}"><td>${esc(s.lokasyonAdi)}</td><td>${esc(s.rafKodu)}${s.satilabilir ? '' : ' <span class="soluk">(iade)</span>'}</td><td class="sayi">${s.miktar}</td></tr>`).join('') || '<tr><td colspan="3">Hiçbir lokasyonda stok yok.</td></tr>'}
+      </table></div>
+      ${r.yolda.length ? `<h3>Yoldaki transferler</h3><div class="kart">${r.yolda.map((t) => `${esc(t.kaynak)} → ${esc(t.hedef)}: <b>${t.miktar}</b> adet <span class="soluk">${esc(t.transferId)}</span>`).join('<br>')}</div>` : ''}
+      <button class="ikincil" style="width:100%" onclick="git('gecmis', '${esc(u.urunKodu)}')">Hareket geçmişini gör</button>`;
+  } catch (e) { hataGoster(e, $('#app')); }
+}
+
+// ------------------------------------------------------------------ Ürün listesi (katalog)
+async function urunListesiEkrani() {
+  $('#app').innerHTML = `<h2>Ürün Listesi</h2><div class="kart">
+      <div class="alan"><label for="lAra">Filtrele (kod, ad, tür, renk, beden)</label><input id="lAra" placeholder="örn. baggy, sneaker, siyah, 38" autocomplete="off" oninput="urunListesiCiz()"></div>
+      <div class="satir">
+        <div class="alan"><label for="lKat">Kategori</label><select id="lKat" onchange="turSecenekleri(); urunListesiCiz()"><option value="">Tümü</option></select></div>
+        <div class="alan"><label for="lTur">Tür</label><select id="lTur" onchange="urunListesiCiz()"><option value="">Tümü</option></select></div>
+      </div>
+      <div class="alan"><label for="lDurum">Durum</label><select id="lDurum" onchange="urunListesiCiz()">
+        <option value="aktif">Satıştakiler</option><option value="">Tümü</option><option value="pasif">Pasif (satıştan kalkmış)</option><option value="kritik">Kritik / tükenen</option></select></div>
+      <div id="lOzet" class="soluk"></div></div>
+    <div id="liste"><p class="soluk">Yükleniyor…</p></div>`;
+  try {
+    S.liste = await api('urunListesi', {});
+    S.liste.urunler.forEach((u) => { S.urunler[u.urunKodu] = u; });
+    $('#lKat').innerHTML += S.liste.kategoriler.map((k) => `<option value="${esc(k)}">${esc(k)} (${S.liste.turler[k].length} tür)</option>`).join('');
+    turSecenekleri();
+    urunListesiCiz();
+  } catch (e) { hataGoster(e, $('#liste')); }
+}
+
+/** Tür listesi seçili kategoriye bağlıdır; kategori "Tümü" ise bütün türler "Kategori › Tür" olarak listelenir. */
+function turSecenekleri() {
+  const L = S.liste, kat = $('#lKat').value;
+  const secenekler = kat ? L.turler[kat].map((t) => [t, t])
+    : L.kategoriler.reduce((d, k) => d.concat(L.turler[k].map((t) => [t, k + ' › ' + t])), []);
+  $('#lTur').innerHTML = '<option value="">Tümü</option>' + secenekler.map((s) => `<option value="${esc(s[0])}">${esc(s[1])}</option>`).join('');
+}
+
+/** Filtreleme tarayıcıda yapılır; görünüm Kategori → Model kartı → Renk/Beden satırları. */
+function urunListesiCiz() {
+  const L = S.liste; if (!L) return;
+  const q = $('#lAra').value.trim().toLocaleUpperCase('tr-TR'), kat = $('#lKat').value, tur = $('#lTur').value, durum = $('#lDurum').value;
+  // Admin için "şubem" = tüm zincir; kritik eşiği mağaza başına olduğundan admin'de yalnız tükenenler işaretlenir.
+  const kritikMi = (u) => u.aktif && (L.tumZincir ? u.satilabilir === 0 : u.lokasyonumda <= u.kritikSeviye);
+  const f = L.urunler.filter((u) =>
+    (!kat || u.kategori === kat) && (!tur || u.altKategori === tur) &&
+    (durum === '' || (durum === 'aktif' && u.aktif) || (durum === 'pasif' && !u.aktif) || (durum === 'kritik' && kritikMi(u))) &&
+    (!q || [u.urunKodu, u.urunAdi, u.altKategori, u.renk, u.beden, u.kategori].join(' ').toLocaleUpperCase('tr-TR').indexOf(q) >= 0));
+
+  // kategori → model → çeşitler
+  const agac = {};
+  f.forEach((u) => { const k = (agac[u.kategori] = agac[u.kategori] || {}); (k[u.modelKodu] = k[u.modelKodu] || []).push(u); });
+  const kategoriler = L.kategoriler.filter((k) => agac[k]);
+  const modelSayisi = kategoriler.reduce((t, k) => t + Object.keys(agac[k]).length, 0);
+  const para = (n) => n.toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
+  const kolon = L.tumZincir ? 'Satılabilir' : 'Şubemde';
+  $('#lOzet').textContent = `${kategoriler.length} kategori · ${modelSayisi} model · ${f.length} ürün çeşidi · ${kolon.toLowerCase()} toplam ${f.reduce((t, u) => t + u.lokasyonumda, 0)} adet (katalogda ${L.urunler.length} çeşit)`;
+
+  // Filtre yoksa kategoriler kapalı gelir (uzun liste); filtre varsa açık.
+  const acik = !!(q || kat || tur || durum === 'kritik' || durum === 'pasif') ? ' open' : '';
+  const modelKarti = (m, cesitler) => {
+    const u0 = cesitler[0];
+    return `<div class="kart model-kart"><div class="model-ust">${gorsel(u0, 'model-foto')}<div><strong>${esc(u0.urunAdi)}</strong> ${u0.aktif ? '' : '<span class="rozet">PASİF</span>'}<br>
+      <span class="fiyat">${para(u0.satisFiyati)}</span><br><span class="soluk">${esc(u0.altKategori)} · ${esc(m)} · kritik seviye ${u0.kritikSeviye}</span></div></div>
+      <div class="tablo-kap"><table style="margin-top:6px"><tr><th>Renk</th><th>Beden</th><th class="sayi">${kolon}</th><th class="sayi">Zincir toplamı</th></tr>
+      ${cesitler.map((u) => `<tr class="tik" onclick="git('urun','${esc(u.urunKodu)}')" title="${esc(u.urunKodu)}">
+          <td>${esc(u.renk)}</td><td><b>${esc(u.beden === 'STD' ? 'Tek' : u.beden)}</b></td>
+          <td class="sayi ${kritikMi(u) ? 'eksi' : ''}">${u.lokasyonumda}${kritikMi(u) ? ' ⚠️' : ''}</td><td class="sayi">${u.toplam}</td></tr>`).join('')}
+      </table></div></div>`;
+  };
+  $('#liste').innerHTML = f.length ? kategoriler.map((k) => {
+    const modeller = agac[k], cesit = Object.keys(modeller).reduce((t, m) => t + modeller[m].length, 0);
+    const kritikSay = Object.keys(modeller).reduce((t, m) => t + modeller[m].filter(kritikMi).length, 0);
+    const turAdlari = Object.keys(modeller).map((m) => modeller[m][0].altKategori).filter((t, i, d) => d.indexOf(t) === i);
+    return `<details class="kategori"${acik}><summary><b>${esc(k)}</b> <span class="soluk">${Object.keys(modeller).length} model · ${cesit} çeşit</span>
+        ${kritikSay ? `<span class="rozet">${kritikSay} kritik</span>` : ''}<div class="soluk kucuk">${esc(turAdlari.join(' · '))}</div></summary>
+      ${Object.keys(modeller).map((m) => modelKarti(m, modeller[m])).join('')}</details>`;
+  }).join('') : '<p class="soluk">Filtreye uyan ürün yok.</p>';
+}
+
+// ------------------------------------------------------------------ Transfer
+function transferEkrani() {
+  $('#app').innerHTML = `<h2>Transfer</h2>
+    <h3>Gelen / giden transferler</h3><div id="transferListe" class="kart"><p class="soluk">Yükleniyor…</p></div>
+    <h3>Yeni transfer</h3><div class="kart"><form onsubmit="event.preventDefault(); transferOnay()">
+      ${urunSeciciHTML()}
+      <div class="satir">
+        <div class="alan"><label for="kaynakLok">Kaynak lokasyon</label><select id="kaynakLok" onchange="$('#kaynakRaf').innerHTML=rafSecenek(this.value); hedefDegisti(); rafStokGoster()">${lokSecenek(true)}</select></div>
+        <div class="alan"><label for="kaynakRaf">Kaynak raf</label><select id="kaynakRaf"></select></div>
+      </div>
+      <div class="satir">
+        <div class="alan"><label for="hedefLok">Hedef lokasyon</label><select id="hedefLok" onchange="hedefDegisti()">${lokSecenek(false)}</select></div>
+        <div class="alan" id="hedefRafAlan"><label for="hedefRaf">Hedef raf</label><select id="hedefRaf"></select></div>
+      </div>
+      <div class="satir">
+        <div class="alan"><label for="miktar">Miktar</label><input id="miktar" type="number" inputmode="numeric" min="1" step="1" required></div>
+        <div class="alan"><label for="birim">Birim</label><select id="birim"><option value="ADET">Adet</option><option value="KOLI">Koli</option></select></div>
+      </div>
+      <div class="alan"><label for="aciklama">Açıklama</label><textarea id="aciklama" rows="2"></textarea></div>
+      <div id="formSonuc"></div><button class="birincil" type="submit">Devam</button></form></div>`;
+  $('#kaynakRaf').innerHTML = rafSecenek($('#kaynakLok').value);
+  hedefDegisti();
+  transferListeYukle();
+}
+function hedefDegisti() {
+  const ayni = $('#hedefLok').value === $('#kaynakLok').value;
+  $('#hedefRafAlan').style.display = ayni ? '' : 'none';
+  $('#hedefRaf').innerHTML = ayni ? rafSecenek($('#hedefLok').value) : '';
+}
+function transferVerisi() {
+  return { urunKodu: $('#urunKodu').value, kaynakLokasyonId: $('#kaynakLok').value, kaynakRafId: $('#kaynakRaf').value, hedefLokasyonId: $('#hedefLok').value,
+    hedefRafId: $('#hedefRaf').value, miktar: $('#miktar').value, birim: $('#birim').value, aciklama: $('#aciklama').value.trim() };
+}
+function transferOnay() {
+  const p = transferVerisi();
+  if (!p.urunKodu) return $('#formSonuc').innerHTML = hataHTML({ message: 'Önce ürünü seçin.' });
+  const u = S.urunler[p.urunKodu];
+  modalAc(`<h3>Transfer — onaylıyor musunuz?</h3>
+    <div class="urun-kart fotolu">${gorsel(u, 'kart-foto')}<div><strong>${esc(u.urunAdi)}</strong><br><span class="varyant">${esc(u.renk)}</span><span class="varyant">${esc(bedenEt(u.beden))}</span></div></div>
+    <p><b>${esc(p.miktar)} ${p.birim === 'KOLI' ? 'koli' : 'adet'}</b>: ${esc(lokAd(p.kaynakLokasyonId))} → <b>${esc(lokAd(p.hedefLokasyonId))}</b></p>
+    ${p.kaynakLokasyonId !== p.hedefLokasyonId ? '<p class="soluk">Hedef teslim alana kadar ürün "YOLDA" görünür.</p>' : ''}
+    <div id="modalSonuc"></div>
+    <div class="satir"><button class="ikincil" onclick="modalKapat()">Düzelt</button><button class="birincil" onclick="transferGonder(this)">Onayla</button></div>`);
+}
+async function transferGonder(btn) {
+  const p = transferVerisi(); p.istekId = S.formIstekId;
+  try {
+    const r = await islemGonder('transferBaslat', p, btn);
+    modalKapat(); S.formIstekId = uuid();
+    $('#formSonuc').innerHTML = `<div class="${r.tekrar ? 'uyari-kutu' : 'basari'}">✔ ${esc(r.mesaj)}</div>`;
+    $('#miktar').value = ''; transferListeYukle(); rafStokGoster();
+  } catch (e) { if (e.code === 'OTURUM_YOK') { modalKapat(); return hataGoster(e); } $('#modalSonuc').innerHTML = hataHTML(e); }
+}
+async function transferListeYukle() {
+  const kutu = $('#transferListe');
+  try {
+    const t = await api('transferListesi', {});
+    kutu.innerHTML = t.length ? t.map((x) => `<div class="liste-oge">
+        <b>${esc(x.transferId)}</b> · ${esc(x.urunKodu)} · <b>${x.miktar}</b> adet<br>
+        <span class="soluk">${esc(x.kaynak)} → ${esc(x.hedef)} · ${tarih(x.baslamaTarihi)} · ${x.gelen ? 'GELEN' : 'GİDEN'}</span>
+        ${x.gelen ? `<div class="satir" style="margin-top:8px">
+            <select id="tr-raf-${esc(x.transferId)}">${rafSecenek(x.hedef)}</select>
+            <input id="tr-mik-${esc(x.transferId)}" type="number" inputmode="numeric" value="${x.miktar}" min="0" max="${x.miktar}" style="max-width:90px" aria-label="Teslim alınan adet"></div>
+          <div class="satir" style="margin-top:6px"><button class="ikincil" onclick="teslimAl('${esc(x.transferId)}', this)">Teslim al</button>
+            ${yoneticiMi() ? `<button class="tehlike" onclick="transferReddet('${esc(x.transferId)}', this)">Reddet</button>` : ''}</div>` : ''}
+      </div>`).join('') : '<p class="soluk">Açık transfer yok.</p>';
+  } catch (e) { hataGoster(e, kutu); }
+}
+async function teslimAl(id, btn) {
+  try {
+    const r = await islemGonder('transferTeslimAl', { transferId: id, hedefRafId: $('#tr-raf-' + id).value, teslimMiktar: $('#tr-mik-' + id).value, istekId: 'teslim-' + id }, btn);
+    bildir(r.mesaj); transferListeYukle();
+  } catch (e) { hataGoster(e, $('#transferListe')); }
+}
+async function transferReddet(id, btn) {
+  const neden = await sor('Transferi reddet', 'Red nedeni (zorunlu):', true); if (!neden) return;
+  try { const r = await islemGonder('transferReddet', { transferId: id, neden, istekId: 'red-' + id }, btn); bildir(r.mesaj); transferListeYukle(); }
+  catch (e) { hataGoster(e, $('#transferListe')); }
+}
+
+// ------------------------------------------------------------------ Sayım onayları (müdür)
+async function sayimOnayEkrani() {
+  $('#app').innerHTML = '<h2>Onay Bekleyen Sayımlar</h2><div id="liste" class="kart"><p class="soluk">Yükleniyor…</p></div>';
+  try {
+    const l = await api('bekleyenSayimlar', {});
+    $('#liste').innerHTML = l.length ? l.map((s) => `<div class="liste-oge seviye-${Math.abs(s.fark) >= 5 ? 'YUKSEK' : 'ORTA'}">
+        <b>${esc(s.urunKodu)}</b> · ${esc(s.rafId)}<br>Sistem: ${s.sistemMiktar} · Sayılan: ${s.sayilanMiktar} ·
+        Fark: <b class="${s.fark < 0 ? 'eksi' : 'arti'}">${s.fark > 0 ? '+' : ''}${s.fark}</b><br><span class="soluk">${tarih(s.tarih)} · Sayan: ${esc(s.sayan)} ${esc(s.aciklama)}</span>
+        <div class="satir" style="margin-top:8px"><button class="ikincil" onclick="sayimKarar('${esc(s.sayimId)}','ONAY',this)">Onayla (stoku düzelt)</button>
+        <button class="tehlike" onclick="sayimKarar('${esc(s.sayimId)}','RED',this)">Reddet (yeniden say)</button></div></div>`).join('') : '<p class="soluk">Onay bekleyen sayım yok.</p>';
+  } catch (e) { hataGoster(e, $('#liste')); }
+}
+async function sayimKarar(id, karar, btn) {
+  try { const r = await islemGonder('sayimOnayla', { sayimId: id, karar, istekId: 'sayim-' + karar + '-' + id }, btn); bildir(r.mesaj); sayimOnayEkrani(); }
+  catch (e) { hataGoster(e, $('#liste')); }
+}
+
+// ------------------------------------------------------------------ Hareket geçmişi
+function gecmisEkrani(urunKodu) {
+  $('#app').innerHTML = `<h2>Hareket Geçmişi</h2><div class="kart">
+      <div class="satir"><div class="alan"><label for="gUrun">Ürün kodu</label><input id="gUrun" value="${esc(urunKodu || '')}"></div>
+      <div class="alan"><label for="gLok">Lokasyon</label><select id="gLok"><option value="">Tümü</option>${lokSecenek(true)}</select></div></div>
+      <div class="alan"><label for="gTur">Tür</label><select id="gTur"><option value="">Tümü</option>${Object.keys(TUR_ADI).map((k) => `<option value="${k}">${TUR_ADI[k]}</option>`).join('')}</select></div>
+      <button class="ikincil" style="width:100%" onclick="gecmisYukle()">Listele</button></div><div id="liste"></div>`;
+  gecmisYukle();
+}
+async function gecmisYukle() {
+  const kutu = $('#liste'); kutu.innerHTML = '<p class="soluk">Yükleniyor…</p>';
+  try {
+    const l = await api('hareketGecmisi', { urunKodu: $('#gUrun').value.trim(), lokasyonId: $('#gLok').value, tur: $('#gTur').value, limit: 100 });
+    kutu.innerHTML = l.length ? `<div class="kart tablo-kap"><table><tr><th>Tarih</th><th>İşlem</th><th>Ürün / Raf</th><th class="sayi">Adet</th><th>Kullanıcı</th></tr>
+      ${l.map((h) => `<tr><td>${tarih(h.tarih)}</td><td>${esc(TUR_ADI[h.tur] || h.tur)}</td><td>${esc(h.urunKodu)}<br><span class="soluk">${esc(h.lokasyonId)} ${esc(h.rafKodu)}</span></td>
+        <td class="sayi ${h.miktar < 0 ? 'eksi' : 'arti'}">${h.miktar > 0 ? '+' : ''}${h.miktar}<br><span class="soluk">${h.oncekiMiktar}→${h.sonrakiMiktar}</span></td>
+        <td>${esc(h.kullanici)}${h.referans ? `<br><span class="soluk">${esc(h.referans)}</span>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="soluk">Kayıt yok.</p>';
+  } catch (e) { hataGoster(e, kutu); }
+}
+
+// ------------------------------------------------------------------ Personel yönetimi (ADMIN / BOLGE / MUDUR)
+const DURUM_ADI = { AKTIF: 'Aktif', DAVETLI: 'Hesap açılmadı', KILITLI: 'Kilitli', PASIF: 'Pasif (işten ayrıldı)' };
+/** Kim hangi rolü atayabilir — sunucudaki ATANABILIR_ROLLER ile aynı (asıl kontrol sunucuda). */
+const ATANABILIR = { ADMIN: ['PERSONEL', 'DEPO', 'ONLINE', 'MUDUR', 'BOLGE', 'DENETCI', 'ADMIN'], BOLGE: ['PERSONEL', 'DEPO', 'ONLINE', 'MUDUR'], MUDUR: ['PERSONEL', 'DEPO', 'ONLINE'] };
+async function personelEkrani() {
+  const merkezVar = S.veri.lokasyonlar.some((l) => l.yetkili && l.tur === 'MERKEZ_DEPO'); // ONLINE yalnız Merkez Depo'ya atanır
+  const roller = (ATANABILIR[rol()] || []).filter((r) => r !== 'ONLINE' || merkezVar);
+  $('#app').innerHTML = `<h2>Personel Yönetimi</h2>
+    <div class="kart"><h3 style="margin-top:0">Yeni personel tanımla</h3>
+      <p class="soluk">Sistem bir kullanıcı adı (personel no) ve aktivasyon kodu üretir. İkisini personele verin; şifresini kendisi belirler.</p>
+      <form onsubmit="event.preventDefault(); personelEkle(this)">
+        <div class="alan"><label for="pAd">Ad soyad</label><input id="pAd" required maxlength="60"></div>
+        <div class="alan"><label for="pRol">Rol</label><select id="pRol" onchange="pLokCiz()">${roller.map((r) => `<option value="${r}">${ROL_ADI[r]}</option>`).join('')}</select></div>
+        <div class="alan" id="pLokAlan"></div>
+        <div id="pSonuc"></div>
+        <button class="birincil" type="submit">Personeli ekle ve kod üret</button>
+      </form></div>
+    <h3>Hesaplar</h3>
+    <div class="alan"><input id="pFiltre" placeholder="Ara: ad, kullanıcı adı, rol, lokasyon (ör. IZM)" oninput="personelListeCiz()"></div>
+    <div id="liste"><p class="soluk">Yükleniyor…</p></div>`;
+  pLokCiz();
+  personelListeYukle();
+}
+/** Rol değişince lokasyon alanı: Admin/Denetçi → tüm zincir; Bölge Müdürü → çoklu seçim; diğerleri → tek lokasyon. */
+function pLokCiz() {
+  const r = $('#pRol').value;
+  if (r === 'ADMIN' || r === 'DENETCI') { $('#pLokAlan').innerHTML = '<label>Lokasyon</label><p class="soluk">Tüm lokasyonlar (bu rol zincirin tamamını görür).</p>'; return; }
+  if (r === 'BOLGE') {
+    $('#pLokAlan').innerHTML = '<label>Bölgedeki lokasyonlar (birden çok seçin)</label>' + S.veri.lokasyonlar.filter((l) => l.yetkili && l.tur === 'MAGAZA')
+      .map((l) => `<label style="display:block;font-weight:normal"><input type="checkbox" class="pLokCk" value="${esc(l.lokasyonId)}"> ${esc(l.lokasyonId)} — ${esc(l.ad)}</label>`).join('');
+    return;
+  }
+  $('#pLokAlan').innerHTML = `<label for="pLok">Lokasyon</label><select id="pLok">${lokSecenek(true, r === 'ONLINE' ? (l) => l.tur === 'MERKEZ_DEPO' : null)}</select>`;
+}
+function pLokasyonlar() {
+  const r = $('#pRol').value;
+  if (r === 'ADMIN' || r === 'DENETCI') return [];
+  if (r === 'BOLGE') return [...document.querySelectorAll('.pLokCk:checked')].map((c) => c.value);
+  return [$('#pLok').value];
+}
+let PERSONEL_LISTE = [];
+async function personelListeYukle() {
+  try { PERSONEL_LISTE = await api('kullaniciListesi', {}); personelListeCiz(); }
+  catch (e) { hataGoster(e, $('#liste')); }
+}
+function personelListeCiz() {
+  const q = ($('#pFiltre') ? $('#pFiltre').value : '').toLocaleLowerCase('tr');
+  const l = PERSONEL_LISTE.filter((k) => !q || [k.adSoyad, k.kullaniciAdi, k.rol, ROL_ADI[k.rol], k.lokasyonlar].join(' ').toLocaleLowerCase('tr').indexOf(q) >= 0);
+  $('#liste').innerHTML = `<p class="soluk">${l.length} hesap</p>` + l.map((k) => `<div class="kart">
+        <b>${esc(k.adSoyad)}</b> ${k.ben ? '<span class="soluk">(siz)</span>' : ''}<br>
+        <span class="soluk">${esc(k.kullaniciAdi)} · ${esc(ROL_ADI[k.rol] || k.rol)} · ${esc(k.lokasyonlar || 'Tüm lokasyonlar')}</span><br>
+        <span class="${k.durum === 'AKTIF' ? 'arti' : k.durum === 'DAVETLI' ? '' : 'eksi'}">● ${DURUM_ADI[k.durum]}</span>
+        ${k.kodTuru ? `<span class="soluk"> · ${k.kodTuru === 'AKTIVASYON' ? 'aktivasyon' : 'sıfırlama'} kodu geçerli: ${tarih(k.kodSonGecerlilik)}'e kadar</span>` : ''}
+        ${k.yonetilebilir ? `<div class="satir" style="margin-top:8px">
+          ${k.durum !== 'PASIF' ? `<button class="ikincil" onclick="kodVer('${esc(k.kullaniciId)}', this)">${k.durum === 'DAVETLI' ? 'Yeni aktivasyon kodu' : 'Şifre sıfırlama kodu'}</button>` : ''}
+          <button class="${k.durum === 'PASIF' ? 'ikincil' : 'tehlike'}" onclick="kullaniciDurum('${esc(k.kullaniciId)}', ${k.durum === 'PASIF'}, this)">${k.durum === 'PASIF' ? 'Aktifleştir' : 'Pasifleştir'}</button>
+        </div>` : ''}</div>`).join('');
+}
+/** Kod yalnızca bu pencerede bir kez gösterilir (sunucuda özet olarak saklanır). */
+function kodGoster(r) {
+  modalAc(`<h3>${r.tur === 'AKTIVASYON' ? 'Aktivasyon kodu' : 'Şifre sıfırlama kodu'}</h3>
+    <p><b>${esc(r.adSoyad)}</b> için aşağıdaki bilgileri kişiye <b>yüz yüze veya güvenli bir kanaldan</b> iletin.</p>
+    <table><tr><th>Kullanıcı adı</th><td style="font-size:1.3rem"><b>${esc(r.kullaniciAdi)}</b></td></tr>
+      <tr><th>Kod</th><td style="font-size:1.5rem; letter-spacing:2px"><b>${esc(r.kod)}</b></td></tr>
+      <tr><th>Son geçerlilik</th><td>${tarih(r.sonGecerlilik)}</td></tr></table>
+    <div class="uyari-kutu">Bu kod bir daha gösterilmez. Kaybolursa "Yeni kod" ile yenisini üretin (eskisi geçersiz olur).</div>
+    <p class="soluk">Personel giriş ekranındaki "${r.tur === 'AKTIVASYON' ? 'Yeni personelim — Hesabımı oluştur' : 'Şifremi unuttum'}" bölümünü kullanacak.</p>
+    <button class="birincil" onclick="modalKapat()">Not aldım, kapat</button>`);
+}
+/** Hesap işlemleri "Tekrar gönder" kuyruğuna ALINMAZ: tekrar gönderim yeni kod üretir ve ilk kod kaybolurdu. */
+async function hesapIslemi(islem, payload, btn) {
+  const eski = btn.textContent; btn.disabled = true; btn.textContent = 'İşleniyor…';
+  try { return await api(islem, payload); } finally { btn.disabled = false; btn.textContent = eski; }
+}
+async function personelEkle(form) {
+  const btn = form.querySelector('button[type=submit]');
+  try {
+    const r = await hesapIslemi('personelEkle', { adSoyad: $('#pAd').value, rol: $('#pRol').value, lokasyonlar: pLokasyonlar() }, btn);
+    $('#pAd').value = ''; $('#pSonuc').innerHTML = '';
+    kodGoster(r); personelListeYukle();
+  } catch (e) { hataGoster(e, $('#pSonuc')); }
+}
+async function kodVer(id, btn) {
+  try { const r = await hesapIslemi('kodVer', { kullaniciId: id }, btn); kodGoster(r); personelListeYukle(); }
+  catch (e) { hataGoster(e); }
+}
+async function kullaniciDurum(id, aktif, btn) {
+  if (!aktif && !(await sor('Pasifleştir', 'Bu personel pasifleştirilsin mi? Açık oturumları hemen kapanır ve giriş yapamaz.', false))) return;
+  try { const r = await hesapIslemi('kullaniciDurum', { kullaniciId: id, aktif }, btn); bildir(r.mesaj); personelListeYukle(); }
+  catch (e) { hataGoster(e); }
+}
+
+// ------------------------------------------------------------------ Uyarılar
+async function uyariEkrani() {
+  $('#app').innerHTML = '<h2>Açık Uyarılar</h2><div id="liste"><p class="soluk">Yükleniyor…</p></div>';
+  try {
+    const l = await api('uyariListesi', {});
+    $('#liste').innerHTML = l.length ? l.map((u) => `<div class="kart seviye-${esc(u.seviye)}"><b>${esc(u.tur)}</b> · ${esc(u.lokasyonId)} <span class="soluk">${tarih(u.tarih)}</span><br>${esc(u.mesaj)}
+        ${u.tur !== 'KRITIK_STOK' && yoneticiMi() ? `<div style="margin-top:8px"><button class="ikincil" onclick="uyariKapat('${esc(u.uyariId)}')">Çözüldü olarak kapat</button></div>` : ''}</div>`).join('')
+      : '<p class="soluk">Açık uyarı yok.</p>';
+  } catch (e) { hataGoster(e, $('#liste')); }
+}
+async function uyariKapat(id) {
+  const aciklama = await sor('Uyarıyı kapat', 'Ne yapıldı? (zorunlu)', true); if (!aciklama) return;
+  try { const r = await api('uyariKapat', { uyariId: id, aciklama }); bildir(r.mesaj); uyariEkrani(); } catch (e) { hataGoster(e); }
+}
+
+// ------------------------------------------------------------------ Tutarlılık (admin)
+async function tutarlilikEkrani() {
+  $('#app').innerHTML = '<h2>Veri Tutarlılık Kontrolü</h2><p class="soluk">Stok sayfasını hareketlerin toplamıyla karşılaştırır. Sayfaya elle yapılan müdahaleleri yakalar.</p><div id="liste"><p class="soluk">Kontrol ediliyor…</p></div>';
+  try {
+    const r = await api('tutarlilikKontrol', {});
+    $('#liste').innerHTML = r.farkSayisi === 0 ? '<div class="basari">Tutarsızlık yok.</div>'
+      : `<div class="hata">${r.farkSayisi} tutarsız kayıt bulundu, uyarı oluşturuldu.</div><div class="kart tablo-kap"><table><tr><th>Anahtar</th><th class="sayi">Stok</th><th class="sayi">Hareket</th></tr>
+        ${r.farklar.map((f) => `<tr><td>${esc(f.anahtar)}</td><td class="sayi">${f.stokSayfasi}</td><td class="sayi">${f.hareketToplami}</td></tr>`).join('')}</table></div>`;
+  } catch (e) { hataGoster(e, $('#liste')); }
+}
+
+// ------------------------------------------------------------------ Başlangıç
+window.addEventListener('load', () => { if (S.token && S.veri) { ustBilgi(); git('ana'); } else girisEkrani(); });
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') modalKapat(); });
+</script>
