@@ -36,7 +36,7 @@ const BASLIK = {
   // sütunlar kaymasın diye EN SONA kondu.
   Urunler:         ['urunKodu', 'barkod', 'modelKodu', 'urunAdi', 'kategori', 'renk', 'beden', 'birim', 'koliIciAdet', 'kritikSeviye', 'satisFiyati', 'aktif', 'altKategori', 'gorsel'],
   Stok:            ['stokAnahtari', 'lokasyonId', 'rafId', 'urunKodu', 'miktar', 'sonGuncelleme', 'sonGuncelleyen'],
-  Hareketler:      ['hareketId', 'istekId', 'tarih', 'tur', 'urunKodu', 'lokasyonId', 'rafId', 'miktar', 'oncekiMiktar', 'sonrakiMiktar', 'kullaniciId', 'referans', 'aciklama'],
+  Hareketler:      ['hareketId', 'istekId', 'tarih', 'tur', 'urunKodu', 'lokasyonId', 'rafId', 'miktar', 'oncekiMiktar', 'sonrakiMiktar', 'kullaniciId', 'referans', 'aciklama', 'faturaKodu'],
   Transferler:     ['transferId', 'urunKodu', 'miktar', 'kaynakLokasyonId', 'kaynakRafId', 'hedefLokasyonId', 'hedefRafId', 'durum', 'baslatan', 'baslamaTarihi', 'teslimAlan', 'teslimTarihi', 'teslimMiktar', 'not'],
   Sayimlar:        ['sayimId', 'tarih', 'lokasyonId', 'rafId', 'urunKodu', 'sistemMiktar', 'sayilanMiktar', 'fark', 'durum', 'sayan', 'onaylayan', 'onayTarihi', 'aciklama'],
   Uyarilar:        ['uyariId', 'tarih', 'tur', 'seviye', 'lokasyonId', 'urunKodu', 'referans', 'mesaj', 'durum', 'kapatan', 'kapanisTarihi'],
