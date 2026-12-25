@@ -65,7 +65,7 @@
       </form>
       <div class="satir">
         <div class="alan"><label for="fTur">İşlem türü</label><select id="fTur" onchange="fisListeCiz()">
-          <option value="">Tümü</option><option>Giriş</option><option>Çıkış</option><option>Transfer</option><option>Düzeltme</option></select></div>
+          <option value="">Tümü</option><option>Giriş</option><option>Çıkış</option><option>Transfer</option><option>Ayırma</option><option>Düzeltme</option></select></div>
         <div class="alan"><label for="fTarih">Tarih</label><input id="fTarih" type="date" onchange="fisListeCiz()"></div>
       </div>
     </div>
@@ -296,7 +296,7 @@
   };
 
   /* ===== 4) Fatura / işlem fişi ===== */
-  const YAZAN = ['stokGiris', 'stokCikis', 'transferBaslat', 'transferTeslimAl', 'transferReddet', 'sayimGir', 'sayimOnayla'];
+  const YAZAN = ['stokGiris', 'stokCikis', 'transferBaslat', 'transferTeslimAl', 'transferReddet', 'sayimGir', 'sayimOnayla', 'islemGeriAl', 'transferIptal', 'talepOnayla', 'talepTeslim', 'talepIptal'];
   const eskiApi = window.api;
   window.api = async function (islem, payload) {
     if (YAZAN.indexOf(islem) < 0 || typeof google.script.run.faturaApi !== 'function') return fotoEkle(await eskiApi(islem, payload));
@@ -312,8 +312,8 @@
     b.classList.remove('gizli'); clearTimeout(fisBildir.z); fisBildir.z = setTimeout(() => b.classList.add('gizli'), 12000);
   }
 
-  const GRUP = { GIRIS: 'Giriş', IADE_GIRIS: 'Giriş', SATIS_CIKIS: 'Çıkış', ONLINE_CIKIS: 'Çıkış', FIRE_CIKIS: 'Çıkış', SAYIM_DUZELTME: 'Düzeltme' };
-  const DIS = { GIRIS: 'Tedarikçi / üretim', IADE_GIRIS: 'Müşteri (iade)', SATIS_CIKIS: 'Müşteri (mağaza satışı)', ONLINE_CIKIS: 'Müşteri (online sipariş)', FIRE_CIKIS: 'Fire / imha' };
+  const GRUP = { GIRIS: 'Giriş', IADE_GIRIS: 'Giriş', SATIS_CIKIS: 'Çıkış', ONLINE_CIKIS: 'Çıkış', FIRE_CIKIS: 'Çıkış', SAYIM_DUZELTME: 'Düzeltme', IPTAL: 'Düzeltme', AYIRMA: 'Ayırma', AYIRMA_TESLIM: 'Çıkış', AYIRMA_IPTAL: 'Ayırma' };
+  const DIS = { GIRIS: 'Tedarikçi / üretim', IADE_GIRIS: 'Müşteri (iade)', SATIS_CIKIS: 'Müşteri (mağaza satışı)', ONLINE_CIKIS: 'Müşteri (online sipariş)', AYIRMA_TESLIM: 'Müşteri (ayrılan ürün)', FIRE_CIKIS: 'Fire / imha' };
   let FISLER = [];
 
   function fisYorumla(f) {
@@ -324,9 +324,9 @@
     if (s.tur === 'SAYIM_DUZELTME') { kaynak = hedef = yer(s); }
     else if (s.tur === 'TRANSFER_CIKIS') hedef = t ? lokAd(t.hedef) : 'Transfer: ' + s.referans;
     else if (s.tur === 'TRANSFER_GIRIS') kaynak = t ? lokAd(t.kaynak) : 'Transfer: ' + s.referans;
-    else if (s.tur === 'TRANSFER_IADE') kaynak = t ? lokAd(t.hedef) + ' (reddetti)' : 'Transfer: ' + s.referans;
+    else if (s.tur === 'TRANSFER_IADE') kaynak = t ? lokAd(t.hedef) + (t.durum === 'IPTAL' ? ' (geri çağrıldı)' : ' (reddetti)') : 'Transfer: ' + s.referans;
     else if (DIS[s.tur]) { if (cik) hedef = DIS[s.tur]; else kaynak = DIS[s.tur]; }
-    return { kod: f.kod, tarih: f.tarih, grup: GRUP[s.tur] || 'Transfer', tur: cik && gir ? 'Raf transferi' : (TUR_ADI[s.tur] || s.tur), kullanici: s.kullanici, u, urunKodu: s.urunKodu,
+    return { kod: f.kod, tarih: f.tarih, grup: GRUP[s.tur] || 'Transfer', tur: cik && gir && s.tur.indexOf('AYIRMA') < 0 ? 'Raf transferi' : (TUR_ADI[s.tur] || s.tur), kullanici: s.kullanici, u, urunKodu: s.urunKodu,
       urunAdi: u.urunAdi || s.urunKodu, renk: u.renk || '—', beden: u.beden ? bedenEt(u.beden) : '—', miktar: s.tur === 'SAYIM_DUZELTME' ? (s.miktar > 0 ? '+' : '') + s.miktar : Math.abs(s.miktar),
       stok: s.onceki !== '' && s.onceki != null ? s.onceki + ' → ' + s.sonraki : '', kaynak, hedef, referans: s.referans || (t && t.id) || '' };
   }

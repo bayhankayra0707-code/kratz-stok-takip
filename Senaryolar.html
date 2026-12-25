@@ -1,0 +1,226 @@
+<style>
+  .cozum { margin-top: 12px; padding-top: 10px; border-top: 1px solid currentColor; }
+  .cozum p { margin: 0 0 8px; }
+  .cozum button, .geri-al { padding: 9px 13px; margin: 0 6px 6px 0; font-size: .92rem; background: #fff; }
+  #app > .uyari-kutu .satir { flex-wrap: wrap; }
+  .geri-al { margin: 6px 0 0; padding: 6px 10px; font-size: .85rem; }
+  #cevrimdisi { position: sticky; top: 0; z-index: 25; padding: 12px 18px; background: #8c1c2b; color: #fff; font-weight: 700; text-align: center; }
+  .duzelt { width: auto; margin: 0; padding: 2px 4px; background: none; color: inherit; border: 0; font: inherit; font-weight: 700; text-decoration: underline; }
+  .rehber details { background: var(--kart); border-bottom: 1px solid var(--cizgi); padding: 0 18px; }
+  .rehber summary { cursor: pointer; padding: 16px 0; font-weight: 700; color: #000; }
+  .rehber details p { margin: 0 0 12px; }
+  .rehber details button { margin-bottom: 16px; }
+</style>
+<div id="cevrimdisi" class="gizli" role="status">İnternet bağlantısı yok. Formunuz duruyor, bağlantı gelince gönderin.</div>
+<script>
+/* Senaryolar.html — kötü durumlarda kullanıcıya ne olduğunu ve ne yapacağını gösterir. Eklentiler.html'den sonra yüklenir.
+   Asıl kurallar sunucudadır (Kod.gs, Senaryo.gs); buradaki düğmeler yalnızca çözümü kolaylaştırır. */
+(() => {
+  'use strict';
+  TUR_ADI.IPTAL = 'Geri alma';
+  const dugme = (yazi, cagri) => '<button type="button" class="ikincil" onclick="' + cagri + '">' + yazi + '</button>';
+
+  /* ===== Hata kutusuna çözüm ekle ===== */
+  const NE_YAPMALI = {
+    STOK_YETERSIZ: 'Kaydedilmedi, stok değişmedi. Miktarı azaltın ya da başka raf seçin.',
+    STOK_DEGISTI: 'Kaydedilmedi. Güncel miktara göre yeniden karar verin.',
+    BENZER_ISLEM: 'Aynı işlemi yanlışlıkla iki kez girdiyseniz vazgeçin.',
+    BAGLANTI: 'Önce sonucu kontrol edin. İşlem kaydedilmediyse tekrar gönderebilirsiniz.',
+    ZAMAN_ASIMI: 'Önce sonucu kontrol edin. İşlem kaydedilmediyse tekrar gönderebilirsiniz.',
+    BEKLEYEN_VAR: 'Yeni işlemden önce onun sonucunu öğrenin.',
+    CEVRIMDISI: 'Hiçbir şey gönderilmedi. Form duruyor, bağlantı gelince yeniden onaylayın.',
+    SISTEM_MESGUL: 'Birkaç saniye sonra yeniden onaylayın.',
+    YANLIS_RAF: 'Kaydedilmedi. Doğru rafı seçip yeniden deneyin.',
+    MIKTAR_LIMIT: 'Kaydedilmedi. Koli yerine adet mi yazmak istediniz?',
+    GECERSIZ_MIKTAR: 'Kaydedilmedi. Miktarı tam sayı olarak düzeltin.',
+    GECERSIZ_BIRIM: 'Kaydedilmedi. Birimi Adet seçin.',
+    PASIF_URUN: 'Kaydedilmedi. Ürünü kenara ayırıp müdürünüze haber verin.',
+    YETKISIZ: 'Hiçbir şey değişmedi. Raftaki miktar yanlışsa Sayım ekranından bildirin, müdürünüz onaylasın.',
+    LOKASYON_YETKISI: 'Hiçbir şey değişmedi. Diğer şubeden ürün için o şubenin transfer başlatması gerekir.',
+    IADE_RAFI: 'Kaydedilmedi, stok değişmedi.',
+    IADE_ESLESMEDI: 'Kaydedilmedi, stok değişmedi.',
+    SONUC_BELIRSIZ: 'Aynı işlemi hemen yeniden girmeyin. Fark varsa müdürünüz Veri Tutarlılık Kontrolü ile görür.',
+    SAYIM_BEKLIYOR: 'Müdürünüz Sayım Onayları ekranından karar verince yeniden sayabilirsiniz.'
+  };
+  function dugmeler(e) {
+    const d = e.detay || {}, form = $('#islemForm') || $('#kaynakRaf'); let h = '';
+    if (e.code === 'BENZER_ISLEM') return dugme('Evet, ayrı bir işlem', 'benzerOnayla(this)') + dugme('Vazgeç', 'modalKapat()');
+    if (['BAGLANTI', 'ZAMAN_ASIMI', 'BEKLEYEN_VAR'].indexOf(e.code) >= 0) return localStorage.getItem('kr_bekleyen') ? dugme('Sonucu kontrol et', 'sonucuKontrolEt(this)') : '';
+    if (!form) return '';
+    if (e.code === 'STOK_YETERSIZ' || e.code === 'STOK_DEGISTI') {
+      if (d.mevcut > 0) h += dugme('Miktarı ' + Number(d.mevcut) + ' yap', 'formDuzelt({miktar:' + Number(d.mevcut) + '})');
+      (d.alternatifler || []).filter((a) => a.ayniLokasyon).slice(0, 3).forEach((a) => { h += dugme(esc(a.rafKodu) + ' rafını seç (' + Number(a.miktar) + ')', 'formDuzelt({raf:\'' + esc(a.rafId) + '\'})'); });
+      h += dugme('Rafta ürün var, sayım yap', 'sayimaGec()');
+    }
+    if ((e.code === 'MIKTAR_LIMIT' || e.code === 'GECERSIZ_BIRIM') && $('#birim') && $('#birim').value === 'KOLI') h += dugme('Birimi Adet yap', 'formDuzelt({birim:\'ADET\'})');
+    return h;
+  }
+  const eskiHata = window.hataHTML;
+  window.hataHTML = function (e) {
+    const s = eskiHata(e), ne = NE_YAPMALI[e.code], b = dugmeler(e);
+    return ne || b ? s.replace(/<\/div>$/, '<div class="cozum">' + (ne ? '<p>' + ne + '</p>' : '') + b + '</div></div>') : s;
+  };
+  window.formDuzelt = function (d) {
+    modalKapat(); $('#formSonuc').innerHTML = '';
+    const raf = $('#raf') || $('#kaynakRaf');
+    if (d.miktar) { $('#miktar').value = d.miktar; if ($('#birim')) $('#birim').value = 'ADET'; }
+    if (d.raf) raf.value = d.raf;
+    if (d.birim) $('#birim').value = d.birim;
+    (d.raf ? raf : d.birim ? $('#birim') : $('#miktar')).focus();
+    window.rafStokGoster(); bildir('Düzeltildi. Kontrol edip Devam deyin.');
+  };
+  window.sayimaGec = function () {
+    const kod = $('#urunKodu').value, lok = ($('#lokasyon') || $('#kaynakLok')).value, raf = ($('#raf') || $('#kaynakRaf')).value;
+    modalKapat(); git('sayim');
+    $('#lokasyon').value = lok; $('#raf').innerHTML = rafSecenek(lok); $('#raf').value = raf; urunSec(kod); $('#miktar').focus();
+  };
+  let benzerOnay = false;
+  window.benzerOnayla = async function (btn) {
+    benzerOnay = true;
+    try { await ($('#kaynakRaf') ? transferGonder(btn) : formGonder(S.ekran, btn)); } finally { benzerOnay = false; }
+  };
+
+  /* ===== Raftaki miktar: ekranda görülen değer sunucuya da gider, onay penceresinde "kalan" gösterilir ===== */
+  let gorulen = null;
+  window.rafStokGoster = async function () {
+    const kod = $('#urunKodu') && $('#urunKodu').value, lokEl = $('#lokasyon') || $('#kaynakLok'), kutu = $('#rafStok');
+    gorulen = null; if (!kod || !lokEl || !kutu) return;
+    try {
+      const r = await api('stokSorgula', { urunKodu: kod }), lok = lokEl.value, s = r.satirlar.filter((x) => x.lokasyonId === lok);
+      if (!$('#urunKodu') || $('#urunKodu').value !== kod) return;
+      gorulen = { kod, lok, raf: {} }; s.forEach((x) => { gorulen.raf[x.rafId] = x.miktar; });
+      kutu.innerHTML = '<div class="soluk" style="margin-top:6px">' + (s.length ? 'Bu lokasyonda: ' + s.map((x) => esc(x.rafKodu) + ': <b>' + x.miktar + '</b>').join(' · ') : 'Bu lokasyonda stok yok.') + '</div>';
+    } catch (e) { /* bilgi amaçlı */ }
+  };
+  const raftaki = (kod, lok, raf) => gorulen && gorulen.kod === kod && gorulen.lok === lok ? gorulen.raf[raf] || 0 : null;
+  const adetHesapla = (p) => Number(p.miktar) * (p.birim === 'KOLI' ? (S.urunler[p.urunKodu] || {}).koliIciAdet || 0 : 1);
+  const ekle = (p, m) => { if (m !== null) p.gorulenMiktar = m; if (benzerOnay) p.benzerOnay = true; return p; };
+  const eskiForm = window.formVerisi;
+  window.formVerisi = (tip) => { const p = eskiForm(tip); return tip === 'sayim' ? p : ekle(p, raftaki(p.urunKodu, p.lokasyonId, p.rafId)); };
+  const eskiTr = window.transferVerisi;
+  window.transferVerisi = () => { const p = eskiTr(); return ekle(p, raftaki(p.urunKodu, p.kaynakLokasyonId, p.kaynakRafId)); };
+
+  function kalanGoster(p, yon) {
+    const m = p.gorulenMiktar, adet = adetHesapla(p), k = $('#modalSonuc');
+    if (m === undefined || !k || !isFinite(adet)) return;
+    const son = m + yon * adet;
+    k.innerHTML = son < 0 ? '<div class="uyari-kutu">Bu rafta <b>' + m + '</b> adet görünüyor, <b>' + adet + '</b> adet istiyorsunuz. Yeterli stok yoksa sistem kaydetmez.</div>'
+      : '<p>Raftaki stok: <b>' + m + ' → ' + son + '</b> adet' + (p.birim === 'KOLI' ? ' (' + esc(p.miktar) + ' koli = ' + adet + ' adet)' : '') + '</p>';
+  }
+  const eskiOnay = window.formOnay;
+  window.formOnay = function (tip) { eskiOnay(tip); const p = window.formVerisi(tip); if (tip !== 'sayim' && p.urunKodu) kalanGoster(p, tip === 'giris' ? 1 : -1); };
+  const eskiTrOnay = window.transferOnay;
+  window.transferOnay = function () { eskiTrOnay(); const p = window.transferVerisi(); if (p.urunKodu) kalanGoster(p, -1); };
+
+  /* ===== Bağlantı: çevrimdışıyken göndermez, sonucu belirsiz işlemi sorar ===== */
+  const bekleyen = () => { const b = JSON.parse(localStorage.getItem('kr_bekleyen') || 'null'); return b && S.veri && b.kullanici === S.veri.kullanici.kullaniciId ? b : null; };
+  const eskiGonder = window.islemGonder;
+  window.islemGonder = async function (islem, payload, btn) {
+    if (navigator.onLine === false) throw { code: 'CEVRIMDISI', message: 'İnternet bağlantınız yok, işlem gönderilmedi.' };
+    const b = bekleyen();
+    if (b && b.payload.istekId !== payload.istekId) throw { code: 'BEKLEYEN_VAR', message: 'Önceki işleminizin kaydedilip kaydedilmediği belli değil.' };
+    return eskiGonder(islem, payload, btn);
+  };
+  window.sonucuKontrolEt = async function (btn) {
+    const b = bekleyen(), kutu = btn.closest('.hata, .uyari-kutu'); if (!b) return;
+    btn.disabled = true;
+    try {
+      const r = await api('islemDurumu', { istekId: b.payload.istekId });
+      if (r.kaydedildi) { localStorage.removeItem('kr_bekleyen'); S.formIstekId = uuid(); }
+      kutu.className = r.kaydedildi ? 'basari' : 'uyari-kutu';
+      kutu.innerHTML = esc(r.mesaj) + '<div class="cozum">' + (r.kaydedildi ? dugme('Tamam', 'modalKapat(); git(\'ana\')') : dugme('Tekrar gönder', 'bekleyeniTekrar(this)') + dugme('Vazgeç', 'localStorage.removeItem(\'kr_bekleyen\'); modalKapat(); git(\'ana\')')) + '</div>';
+    } catch (e) { btn.disabled = false; if (e.code === 'OTURUM_YOK') { modalKapat(); hataGoster(e); } else bildir(e.message); }
+  };
+  window.bekleyeniTekrar = async function (btn) {
+    const b = bekleyen(), kutu = btn.closest('.uyari-kutu'); if (!b) return;
+    try { const r = await window.islemGonder(b.islem, b.payload, btn); S.formIstekId = uuid(); kutu.className = 'basari'; kutu.innerHTML = esc(r.mesaj) + '<div class="cozum">' + dugme('Tamam', 'modalKapat(); git(\'ana\')') + '</div>'; }
+    catch (e) { kutu.outerHTML = window.hataHTML(e); }
+  };
+  const ag = () => $('#cevrimdisi').classList.toggle('gizli', navigator.onLine !== false);
+  window.addEventListener('offline', ag);
+  window.addEventListener('online', () => { ag(); bildir(bekleyen() ? 'Bağlantı geldi. Ana ekrandan yarım kalan işlemi kontrol edin.' : 'Bağlantı geldi.'); });
+  document.body.prepend($('#cevrimdisi')); ag();
+
+  /* ===== Bulunamayan ya da yanlış eşleşen kod ===== */
+  const eskiBul = window.urunBul;
+  window.urunBul = async function (detay) {
+    const q = $('#urunQ').value.trim(); await eskiBul(detay);
+    const kutu = $('#urunSonuc'); if (!kutu || !q || rolde('DENETCI')) return;
+    const h = kutu.querySelector('.hata'), kart = kutu.querySelector('.urun-kart'); kutu.dataset.q = q;
+    if (h && h.textContent.indexOf('bulunamadı') >= 0) h.insertAdjacentHTML('beforeend', '<div class="cozum"><p>' + (/^\d{6,}$/.test(q) ? 'Barkod okunmuyor olabilir. Etiketteki ürün kodunu yazın ya da ürünü adıyla arayın.' : 'Ürünü adıyla da arayabilirsiniz.') + '</p>' + dugme('Müdüre bildir', 'koduBildir(this)') + '</div>');
+    else if (kart && /^\d{6,}$/.test(q)) kart.lastElementChild.insertAdjacentHTML('beforeend', '<button type="button" class="geri-al" style="color:#000" onclick="koduBildir(this, true)">Elimdeki ürün bu değil</button>');
+  };
+  /* Ürün Listesi filtresi boş kalırsa aynı düzeltme önerilir */
+  let listeZ = 0;
+  const eskiListe = window.urunListesiCiz;
+  window.urunListesiCiz = function () {
+    eskiListe(); clearTimeout(listeZ);
+    const q = $('#lAra') ? $('#lAra').value.trim() : '';
+    if (q.length < 3 || !$('#liste') || $('#liste').querySelector('details, .kart')) return;
+    listeZ = setTimeout(async () => {
+      try {
+        const r = await api('urunAra', { q });
+        if (r.duzeltme && $('#lAra') && $('#lAra').value.trim() === q) $('#liste').innerHTML = '<div class="uyari-kutu">“' + esc(q) + '” bulunamadı. Şunu mu demek istediniz: <button type="button" class="duzelt" onclick="$(\'#lAra\').value=this.textContent; urunListesiCiz()">' + esc(r.duzeltme) + '</button></div>';
+      } catch (e) { /* öneri isteğe bağlı */ }
+    }, 500);
+  };
+  window.koduBildir = async function (btn, yanlis) {
+    const kutu = $('#urunSonuc'), kod = yanlis ? $('#urunKodu').value : ''; btn.disabled = true;
+    try { const r = await api('sorunBildir', { q: kutu.dataset.q, urunKodu: kod }); if ($('#urunKodu')) $('#urunKodu').value = ''; kutu.innerHTML = '<div class="basari">' + esc(r.mesaj) + '</div>'; }
+    catch (e) { hataGoster(e, kutu); }
+  };
+
+  /* ===== Geri alma ve transferi geri çağırma ===== */
+  window.islemGeriAl = async function (id, btn) {
+    const neden = await sor('İşlemi geri al', 'Stok eski haline döner, iki kayıt da geçmişte kalır. Neden geri alıyorsunuz?', true); if (!neden) return;
+    try { const r = await window.islemGonder('islemGeriAl', { hareketId: id, neden, istekId: 'geri-' + id }, btn); bildir(r.mesaj); gecmisYukle(); }
+    catch (e) { if (e.code === 'OTURUM_YOK') return hataGoster(e); modalAc(window.hataHTML(e) + '<button class="birincil" onclick="modalKapat()">Kapat</button>'); }
+  };
+  window.transferGeriCagir = async function (id, btn) {
+    const neden = await sor('Transferi geri çağır', 'Ürün çıktığı rafa geri yazılır. Ürün gerçekten sizdeyse devam edin. Neden?', true); if (!neden) return;
+    try { const r = await window.islemGonder('transferIptal', { transferId: id, neden, istekId: 'iptal-' + id }, btn); bildir(r.mesaj); transferListeYukle(); }
+    catch (e) { hataGoster(e, $('#transferListe')); }
+  };
+
+  /* ===== Bir sorun mu var? rehberi: [başlık, sistem ne yapar, siz ne yaparsınız, ekran] ===== */
+  const REHBER = [
+    ['Ürün kodu yanlış ya da barkod okunmuyor', 'Kayıt açılmaz, yakın kodlar ve ürün adları önerilir.', 'Öneriyi seçin ya da ürünü adıyla arayın. Yine yoksa "Müdüre bildir"e basın.', 'ara'],
+    ['Raftakinden fazla çıkış girildi', 'Kaydetmez. Raftaki miktarı ve ürünün bulunduğu diğer rafları gösterir.', 'Miktarı düzeltin ya da başka raf seçin.', 'cikis'],
+    ['Aynı işlem iki kez gönderildi', 'Çift tıklamada tek kayıt oluşur. Aynı işlemi yeniden girerseniz ayrı bir işlem olup olmadığını sorar.', 'Yanlışlıkla olduysa vazgeçin.', 'gecmis'],
+    ['İnternet kesildi, kaydedildi mi bilmiyorum', 'İşlemi saklar. Tekrar gönderseniz de iki kez kaydetmez.', 'Ana ekranda "Sonucu kontrol et"e basın.', 'ana'],
+    ['Son ürünü benimle birlikte başkası da aldı', 'İşlemleri sıraya koyar. İlki kaydedilir, ikincisine güncel miktarı ve kimin işlem yaptığını söyler.', 'Güncel miktara göre yeniden karar verin.', 'cikis'],
+    ['Yanlış ürünü ya da rafı seçtim', 'Kaydetmeden önce fotoğraf, renk, beden ve rafı gösterip onay ister.', 'Kaydettiyseniz Hareket Geçmişi ekranından 15 dakika içinde geri alın. Sonrasında müdürünüz geri alır.', 'gecmis'],
+    ['Rafta sayılan ile sistemdeki miktar farklı', 'Farkı kaydeder ama stoku hemen değiştirmez, müdür onayına gönderir.', 'Rafı sayıp Sayım ekranına girin.', 'sayim'],
+    ['Transferi karşı şube teslim almıyor', '72 saat sonra iki şubenin müdürünü uyarır. Ürün o sırada "yolda" görünür.', 'Teslim almasını isteyin. Müdürünüz isterse geri çağırır, ürün rafa döner.', 'transfer'],
+    ['Yetkim olmayan bir düzeltme yapmam gerekiyor', 'İşlemi engeller, denemeyi kaydeder ve müdürü bilgilendirir.', 'Stok farkı için Sayım girin, müdürünüz onaylasın.', 'sayim'],
+    ['Koli yerine adet yazdım (ya da tersi)', 'Koliyi adede çevirip onayda gösterir. 500 adedi aşarsa durdurur, kg ve küsurat kabul etmez.', 'Onay penceresindeki adedi kontrol edin.', 'giris'],
+    ['Transferden eksik ürün çıktı', 'Gelen kadarını rafa yazar, eksik için gönderen şubenin müdürünü uyarır.', 'Teslim alırken gerçekten gelen adedi yazın.', 'transfer'],
+    ['Form doldururken oturumum kapandı', 'Yazdıklarınızı saklar.', 'Yeniden giriş yapın, formunuz geri gelir.', 'ana'],
+    ['Biri şifremi deniyor ya da giriş yapamıyorum', '5 yanlış denemede yeni girişleri 15 dakika durdurur ve müdürü uyarır. Açık oturumlar kapanmaz.', '15 dakika bekleyin ya da müdürünüzden sıfırlama kodu alın.', 'ana'],
+    ['Müşteri hasarlı ürün getirdi', 'Hasarlı ürünü yalnızca İADE rafına kabul eder. Oradan satış rafına ancak müdür, açıklama yazarak taşıyabilir.', 'Girişte "Ürün hasarlı" kutusunu işaretleyin.', 'giris'],
+    ['Son ürüne iki şubeden ayırma talebi geldi', 'İlk onaylanan talebe ayırır, ikincisini stok yok diye durdurur.', 'İkinci talebi "Stok yetersiz" nedeniyle reddedin.', 'talepler'],
+    ['Müşteri ayırttığı ürünü almaya gelmedi', '48 saat sonra müdürü uyarır.', 'Müşteriyi arayın ya da "İptal / Stoğa Geri Al"a basın.', 'talepler'],
+    ['İade getirilen ürünün fişi sistemde yok', 'Satışla eşleşmeyen ya da satılandan fazla iadeyi kabul etmez.', 'Fiş numarasını kontrol edin. Fiş yoksa müdür açıklama yazarak kabul eder.', 'giris'],
+    ['Ürün satıştan kaldırılmış', 'Giriş, çıkış ve transferi engeller, yalnızca saymaya izin verir.', 'Ürünü kenara ayırıp müdürünüze haber verin.', 'ara'],
+    ['Biri e-tabloyu elle değiştirmiş', 'Veri Tutarlılık Kontrolü stokla hareketleri karşılaştırır, farkı uyarı olarak açar.', 'Admin kontrolü çalıştırsın, farklı rafı saydırsın.', 'ana']
+  ];
+  window.rehberEkrani = function () {
+    const izin = { talepler: !rolde('ONLINE', 'DENETCI'), cikis: rolde('ADMIN', 'BOLGE', 'MUDUR', 'PERSONEL', 'ONLINE'), giris: !rolde('DENETCI'), sayim: !rolde('ONLINE', 'DENETCI'), transfer: !rolde('ONLINE', 'DENETCI') };
+    const AD = { talepler: 'Ayırma Talepleri', ara: 'Ürün Ara', cikis: 'Stok Çıkışı', giris: 'Stok Girişi', gecmis: 'Hareket Geçmişi', sayim: 'Sayım', transfer: 'Transfer' };
+    $('#app').innerHTML = '<h2>Bir sorun mu var?</h2><p>Yaşadığınız durumu seçin.</p><div class="rehber">' + REHBER.map((r) => '<details><summary>' + r[0] + '</summary><p><b>Sistem:</b> ' + r[1] + '</p><p><b>Siz:</b> ' + r[2] + '</p>' +
+      (AD[r[3]] && izin[r[3]] !== false ? '<button class="ikincil" onclick="git(\'' + r[3] + '\')">' + AD[r[3]] + ' ekranını aç</button>' : '') + '</details>').join('') + '</div>';
+  };
+  const eskiGit = window.git;
+  window.git = function (ekran, arg) {
+    if (ekran !== 'rehber' || !S.token || !S.veri) return eskiGit(ekran, arg);
+    S.ekran = 'rehber'; S.arg = null; $('#geriBtn').style.visibility = 'visible'; window.rehberEkrani(); window.scrollTo(0, 0);
+  };
+  const eskiAna = window.anaEkran;
+  window.anaEkran = function () {
+    eskiAna();
+    const i = $('#app .izgara'), b = $('#app > .uyari-kutu .satir');
+    if (i) i.insertAdjacentHTML('beforeend', '<button class="kutucuk" onclick="git(\'rehber\')"><span></span>Bir sorun mu var?</button>');
+    if (b) b.insertAdjacentHTML('afterbegin', dugme('Sonucu kontrol et', 'sonucuKontrolEt(this)'));
+  };
+})();
+</script>

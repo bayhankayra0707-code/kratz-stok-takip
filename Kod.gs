@@ -1,7 +1,6 @@
 /**
- * Kratz - Apps Script kodunun TAMAMI (tek dosya).
- * Apps Script editorundeki Kod.gs (Code.gs) dosyasinin icerigini silip bunu yapistirin.
- * Bu dosya src/ klasorunden otomatik uretilir; degisiklikleri src/ altinda yapip paketle.ps1 calistirin.
+ * Kratz — sunucu kodunun ana dosyası: sabitler, veri erişimi, giriş, personel, stok, transfer, sayım, uyarı ve kurulum.
+ * Belgeler: docs/ANALIZ.md (roller, yetkiler, veri modeli), docs/SENARYOLAR.md, docs/TEST.md
  */
 
 // ===================================================================== Config.gs
@@ -23,7 +22,8 @@ const SAYFA = {
   UYARI: 'Uyarilar',
   ISTEK: 'IslenenIstekler',
   DENETIM: 'DenetimKaydi',
-  AYAR: 'Ayarlar'
+  AYAR: 'Ayarlar',
+  AYIRMA: 'AyirmaTalepleri'
 };
 
 const BASLIK = {
@@ -42,7 +42,8 @@ const BASLIK = {
   Uyarilar:        ['uyariId', 'tarih', 'tur', 'seviye', 'lokasyonId', 'urunKodu', 'referans', 'mesaj', 'durum', 'kapatan', 'kapanisTarihi'],
   IslenenIstekler: ['istekId', 'tarih', 'kullaniciId', 'islem', 'sonuc'],
   DenetimKaydi:    ['tarih', 'kullaniciId', 'islem', 'sonuc', 'detay'],
-  Ayarlar:         ['anahtar', 'deger', 'aciklama']
+  Ayarlar:         ['anahtar', 'deger', 'aciklama'],
+  AyirmaTalepleri: ['talepId', 'tarih', 'durum', 'urunKodu', 'miktar', 'isteyenLokasyonId', 'kaynakLokasyonId', 'kaynakRafId', 'musteriAd', 'musteriTel', 'isteyen', 'isleyen', 'islemTarihi', 'not']
 };
 
 /** Kullanıcı rolleri (docs/ANALIZ.md §2 yetki matrisi). */
@@ -80,14 +81,18 @@ const HAREKET = {
   TRANSFER_CIKIS: 'TRANSFER_CIKIS',       // lokasyonlar arası, mal yola çıktı
   TRANSFER_GIRIS: 'TRANSFER_GIRIS',       // hedef teslim aldı
   TRANSFER_IADE: 'TRANSFER_IADE',         // hedef reddetti, kaynağa geri döndü
-  SAYIM_DUZELTME: 'SAYIM_DUZELTME'
+  SAYIM_DUZELTME: 'SAYIM_DUZELTME',
+  IPTAL: 'IPTAL',                         // yanlış işlemin ters kaydı (Senaryo.gs)
+  AYIRMA: 'AYIRMA',                       // müşteriye ayırma: satış rafı −1, AYRILMIS raf +1 (Magaza.gs)
+  AYIRMA_TESLIM: 'AYIRMA_TESLIM',
+  AYIRMA_IPTAL: 'AYIRMA_IPTAL'
 };
 
 const LOKASYON_TURU = { MAGAZA: 'MAGAZA', MERKEZ_DEPO: 'MERKEZ_DEPO' };
-/** Raf türleri. IADE rafındaki stok "satılabilir" sayılmaz. */
-const RAF_TURU = { DEPO: 'DEPO', SATIS: 'SATIS', SEVK: 'SEVK', IADE: 'IADE' };
+/** Raf türleri. IADE ve AYRILMIS (müşteriye ayrılmış) raflarındaki stok "satılabilir" sayılmaz. */
+const RAF_TURU = { DEPO: 'DEPO', SATIS: 'SATIS', SEVK: 'SEVK', IADE: 'IADE', AYRILMIS: 'AYRILMIS' };
 
-const TRANSFER_DURUM = { YOLDA: 'YOLDA', TESLIM_ALINDI: 'TESLIM_ALINDI', EKSIK_TESLIM: 'EKSIK_TESLIM', REDDEDILDI: 'REDDEDILDI' };
+const TRANSFER_DURUM = { YOLDA: 'YOLDA', TESLIM_ALINDI: 'TESLIM_ALINDI', EKSIK_TESLIM: 'EKSIK_TESLIM', REDDEDILDI: 'REDDEDILDI', IPTAL: 'IPTAL' };
 const SAYIM_DURUM = { ESLESTI: 'ESLESTI', ONAY_BEKLIYOR: 'ONAY_BEKLIYOR', ONAYLANDI: 'ONAYLANDI', REDDEDILDI: 'REDDEDILDI' };
 const UYARI_TURU = {
   KRITIK_STOK: 'KRITIK_STOK',
@@ -96,18 +101,28 @@ const UYARI_TURU = {
   SAYIM_FARKI: 'SAYIM_FARKI',
   YETKISIZ_ISLEM: 'YETKISIZ_ISLEM',
   HESAP_KILITLENDI: 'HESAP_KILITLENDI',
-  VERI_TUTARSIZLIGI: 'VERI_TUTARSIZLIGI'
+  VERI_TUTARSIZLIGI: 'VERI_TUTARSIZLIGI',
+  URUN_BULUNAMADI: 'URUN_BULUNAMADI',
+  YANLIS_ESLESME: 'YANLIS_ESLESME',
+  ISLEM_GERI_ALINDI: 'ISLEM_GERI_ALINDI',
+  AYIRMA_GECIKME: 'AYIRMA_GECIKME'
 };
 
 /** Ayarlar sayfası boşsa kullanılacak varsayılanlar (Kurulum bunları sayfaya da yazar). */
 const VARSAYILAN_AYAR = {
   OTURUM_SURE_DK: [120, 'Oturum hareketsiz kalırsa kaç dakika sonra düşer (en fazla 360)'],
-  MAKS_HATALI_GIRIS: [5, 'Art arda hatalı şifre sonrası hesap kilitlenir'],
+  MAKS_HATALI_GIRIS: [5, 'Art arda bu kadar hatalı şifreden sonra giriş bir süre durur'],
+  GIRIS_KILIT_DK: [15, 'Hatalı şifre sonrası girişin durduğu süre (dakika)'],
+  SAYIM_ONAY_ADET: [10, 'Müdürün kendi sayımında fark bundan büyükse ikinci bir yönetici onaylar'],
+  BELGESIZ_SATIS_ADET: [10, 'Bundan fazla adetlik satışta fiş/sipariş numarası zorunludur'],
+  AYIRMA_SURE_SAAT: [48, 'Bekleyen talep ya da teslim alınmayan ayrılmış ürün için uyarı süresi (saat)'],
   MAKS_TEK_ISLEM_ADET: [500, 'Tek işlemde izin verilen en büyük adet (üstü müdür onayı ister)'],
   TRANSFER_GECIKME_SAAT: [72, 'Bu süre içinde teslim alınmayan transfer için uyarı'],
   MERKEZ_KRITIK_CARPAN: [10, 'Merkez Depo kritik seviyesi = ürün kritik seviyesi x bu çarpan'],
   AKTIVASYON_GECERLILIK_GUN: [14, 'Yeni personele verilen aktivasyon kodunun geçerlilik süresi (gün)'],
   SIFIRLAMA_GECERLILIK_SAAT: [24, 'Şifre sıfırlama kodunun geçerlilik süresi (saat)'],
+  BENZER_ISLEM_DK: [2, 'Aynı kişi aynı işlemi bu süre içinde tekrar girerse sistem sorar (dakika)'],
+  GERI_ALMA_DK: [15, 'Personel kendi işlemini bu süre içinde geri alabilir (dakika)'],
   MAKS_KOD_DENEME: [5, 'Aktivasyon/sıfırlama kodu bu kadar yanlış girilirse kod iptal olur']
 };
 
@@ -164,15 +179,15 @@ function hata(code, message, detay) {
 // ---------- Sayfa erişimi ----------
 /**
  * Veri tablosu. Script tabloya bağlıysa (Uzantılar → Apps Script) o tablo; bağımsız projeyse
- * Script Properties → VERI_TABLOSU_ID, o da yoksa VARSAYILAN_TABLO_ID kullanılır. (Tablo kimliği gizli bilgi değildir.)
+ * Script Properties → VERI_TABLOSU_ID kullanılır.
  */
-const VARSAYILAN_TABLO_ID = '1GofIX0KgzQDjpDHOhGZEWFr1XShc1Eg5mfl0BfJJUpY'; // "ModaStok - Tüm Veriler"
 let TABLO_ONBELLEK_ = null;
 function tablo_() {
   if (TABLO_ONBELLEK_) return TABLO_ONBELLEK_;
   const bagli = SpreadsheetApp.getActive();
   if (bagli) return (TABLO_ONBELLEK_ = bagli);
-  const id = PropertiesService.getScriptProperties().getProperty('VERI_TABLOSU_ID') || VARSAYILAN_TABLO_ID;
+  const id = PropertiesService.getScriptProperties().getProperty('VERI_TABLOSU_ID');
+  if (!id) throw hata('KURULUM_YOK', 'Veri tablosu bulunamadı. Projeyi e-tablodan (Uzantılar → Apps Script) açın.');
   return (TABLO_ONBELLEK_ = SpreadsheetApp.openById(id));
 }
 function sayfa_(ad) {
@@ -183,47 +198,118 @@ function sayfa_(ad) {
 
 /** Sayfadaki tüm satırları {baslik: deger, _satir: n} nesneleri olarak döndürür. */
 function tumKayitlar_(ad) {
-  const s = sayfa_(ad);
-  const son = s.getLastRow();
-  if (son < 2) return [];
-  const basliklar = BASLIK[ad];
-  const veri = s.getRange(2, 1, son - 1, basliklar.length).getValues();
-  return veri.map(function (r, i) {
-    const o = { _satir: i + 2 };
-    basliklar.forEach(function (b, j) { o[b] = r[j]; });
-    return o;
-  });
+  const basliklar = BASLIK[ad], bekleyen = (BIRIM_ && BIRIM_.ek[ad]) || [];
+  const nesne = function (r, satir) { const o = { _satir: satir }; basliklar.forEach(function (b, j) { o[b] = r[j]; }); return o; };
+  return bellek_(ad).map(function (r, i) { return nesne(r, i + 2); }).concat(bekleyen.map(function (r, i) { return nesne(r, -(i + 1)); }));
+}
+
+// ---------- Bellek ve toplu yazma ----------
+/**
+ * Hız ve güvenlik için: kilit içindeki işlem e-tabloyu bir kez okur, değişiklikleri bellekte biriktirir ve en sonda topluca yazar.
+ * Hesaplama sırasında hata olursa hiçbir stok kaydı yazılmamış olur. Yazma sırasında hata olursa yazılanlar geri alınır.
+ */
+let BELLEK_ = {};     // ad → satırlar (yalnız bu çalıştırma ya da bu kilit süresince geçerli)
+let BIRIM_ = null;    // kilit içindeyken { ek: {ad: [satır]}, gun: {ad: {satirNo: {eski, yeni}}}, fis }
+/** Çok büyüyen sayfalar tek kayıt aramak için belleğe alınmaz. */
+const BUYUK_SAYFA_ = [SAYFA.HAREKET, SAYFA.ISTEK, SAYFA.DENETIM];
+/** İşlem reddedilse bile kalması gereken kayıtlar (uyarı, yanlış kod sayacı). */
+const HATADA_KALAN_ = [SAYFA.UYARI, SAYFA.KULLANICI];
+/** Çok seyrek değişen sayfalar 5 dakika önbellekte tutulur. E-tabloda elle yapılan değişiklik en geç 5 dakikada görünür. */
+const SEYREK_SAYFA_ = [SAYFA.LOKASYON, SAYFA.RAF, SAYFA.URUN, SAYFA.AYAR];
+function onbellekSil_(ad) { delete BELLEK_[ad]; if (SEYREK_SAYFA_.indexOf(ad) >= 0) CacheService.getScriptCache().remove('sayfa_' + ad); }
+
+function bellek_(ad) {
+  if (!BELLEK_[ad]) {
+    const seyrek = SEYREK_SAYFA_.indexOf(ad) >= 0, hazir = seyrek && CacheService.getScriptCache().get('sayfa_' + ad);
+    if (hazir) BELLEK_[ad] = JSON.parse(hazir);
+    else {
+      const s = sayfa_(ad), son = s.getLastRow();
+      BELLEK_[ad] = son < 2 ? [] : s.getRange(2, 1, son - 1, BASLIK[ad].length).getValues();
+      if (seyrek && son > 1) try { CacheService.getScriptCache().put('sayfa_' + ad, JSON.stringify(BELLEK_[ad]), 300); } catch (e) { /* önbelleğe sığmadı: her seferinde sayfadan okunur */ }
+    }
+    const gun = (BIRIM_ && BIRIM_.gun[ad]) || {};
+    Object.keys(gun).forEach(function (n) { BELLEK_[ad][n - 2] = gun[n].yeni; });
+  }
+  return BELLEK_[ad];
+}
+
+function birimYaz_(yalniz) {
+  const b = BIRIM_, geri = [];
+  const adlar = Object.keys(BASLIK).filter(function (ad) { return (b.ek[ad] || b.gun[ad]) && (!yalniz || yalniz.indexOf(ad) >= 0); })
+    .sort(function (x, y) { return (x === SAYFA.UYARI) - (y === SAYFA.UYARI); });
+  try {
+    adlar.forEach(function (ad) {
+      const s = sayfa_(ad), en = BASLIK[ad].length, gun = b.gun[ad] || {}, ek = b.ek[ad] || [];
+      Object.keys(gun).forEach(function (n) {
+        geri.push(function () { s.getRange(Number(n), 1, 1, en).setValues([gun[n].eski.map(duzMetin_)]); });
+        s.getRange(Number(n), 1, 1, en).setValues([gun[n].yeni.map(duzMetin_)]);
+      });
+      if (!ek.length) return;
+      if (ad === SAYFA.UYARI) { ek.forEach(function (r) { s.appendRow(r.map(duzMetin_)); }); return; }   // kilit dışından da eklenebilir
+      const ilk = s.getLastRow() + 1, eksik = ilk + ek.length - 1 - s.getMaxRows();
+      if (eksik > 0) s.insertRowsAfter(s.getMaxRows(), eksik + 200);
+      geri.push(function () { s.getRange(ilk, 1, ek.length, en).clearContent(); });
+      s.getRange(ilk, 1, ek.length, en).setValues(ek.map(function (r) { return r.map(duzMetin_); }));
+    });
+    SpreadsheetApp.flush();
+    adlar.filter(function (ad) { return SEYREK_SAYFA_.indexOf(ad) >= 0; }).forEach(onbellekSil_);
+  } catch (e) {
+    e.yazimHatasi = true;
+    try { geri.reverse().forEach(function (f) { f(); }); SpreadsheetApp.flush(); } catch (e2) {
+      console.error('Yarım kalan yazma geri alınamadı', e, e2);
+      const h = hata('SONUC_BELIRSIZ', 'Google e-tablo yanıt vermedi, işlemin kaydedilip kaydedilmediği belli değil. Tekrar göndermeden önce raftaki stoku kontrol edin.');
+      h.yazimHatasi = true; throw h;
+    }
+    throw e;
+  }
 }
 
 /** Belirli sütunda değeri tam eşleşen İLK kaydı bulur (TextFinder ile hızlı). */
 function kayitBul_(ad, sutun, deger) {
   if (deger === undefined || deger === null || deger === '') return null;
-  const s = sayfa_(ad);
-  const j = BASLIK[ad].indexOf(sutun);
+  const b = BASLIK[ad], j = b.indexOf(sutun);
   if (j < 0) throw new Error('Bilinmeyen sütun: ' + sutun);
-  if (s.getLastRow() < 2) return null;
-  const hucre = s.getRange(2, j + 1, s.getLastRow() - 1, 1)
-    .createTextFinder(String(deger)).matchEntireCell(true).matchCase(true).findNext();
-  if (!hucre) return null;
-  const satir = hucre.getRow();
-  const r = s.getRange(satir, 1, 1, BASLIK[ad].length).getValues()[0];
-  const o = { _satir: satir };
-  BASLIK[ad].forEach(function (b, k) { o[b] = r[k]; });
-  return o;
+  const nesne = function (r, satir) { const o = { _satir: satir }; b.forEach(function (k, i) { o[k] = r[i]; }); return o; };
+  const uyar = function (r) { return String(r[j]) === String(deger); };
+  if (BELLEK_[ad] || SEYREK_SAYFA_.indexOf(ad) >= 0 || (BIRIM_ && BUYUK_SAYFA_.indexOf(ad) < 0)) {
+    const i = bellek_(ad).findIndex(uyar);
+    if (i >= 0) return nesne(BELLEK_[ad][i], i + 2);
+  } else {
+    const s = sayfa_(ad), son = s.getLastRow();
+    const hucre = son < 2 ? null : s.getRange(2, j + 1, son - 1, 1).createTextFinder(String(deger)).matchEntireCell(true).matchCase(true).findNext();
+    if (hucre) return nesne(s.getRange(hucre.getRow(), 1, 1, b.length).getValues()[0], hucre.getRow());
+  }
+  const ek = (BIRIM_ && BIRIM_.ek[ad]) || [], n = ek.findIndex(uyar);
+  return n < 0 ? null : nesne(ek[n], -(n + 1));
 }
+
+/** Kullanıcının yazdığı "=..." metni e-tabloda formül olarak çalışmasın. */
+function duzMetin_(v) { return typeof v === 'string' && /^[=+]/.test(v) ? "'" + v : v; }
 
 function kayitEkle_(ad, obj) {
   const satir = BASLIK[ad].map(function (b) { return obj[b] === undefined ? '' : obj[b]; });
-  sayfa_(ad).appendRow(satir);
+  if (BIRIM_ && ad !== SAYFA.DENETIM) { (BIRIM_.ek[ad] = BIRIM_.ek[ad] || []).push(satir); return; }
+  onbellekSil_(ad);
+  sayfa_(ad).appendRow(satir.map(duzMetin_));
 }
 
 function kayitGuncelle_(ad, satirNo, degisiklik) {
-  const s = sayfa_(ad);
   const b = BASLIK[ad];
-  const r = s.getRange(satirNo, 1, 1, b.length);
-  const mevcut = r.getValues()[0];
-  b.forEach(function (k, j) { if (Object.prototype.hasOwnProperty.call(degisiklik, k)) mevcut[j] = degisiklik[k]; });
-  r.setValues([mevcut]);
+  const uygula = function (r) { b.forEach(function (k, j) { if (Object.prototype.hasOwnProperty.call(degisiklik, k)) r[j] = degisiklik[k]; }); return r; };
+  if (BIRIM_) {
+    if (satirNo < 0) { uygula(BIRIM_.ek[ad][-satirNo - 1]); return; }
+    const gun = BIRIM_.gun[ad] = BIRIM_.gun[ad] || {};
+    if (!gun[satirNo]) {
+      const eski = BELLEK_[ad] ? BELLEK_[ad][satirNo - 2] : sayfa_(ad).getRange(satirNo, 1, 1, b.length).getValues()[0];
+      gun[satirNo] = { eski: eski, yeni: eski.slice() };
+      if (BELLEK_[ad]) BELLEK_[ad][satirNo - 2] = gun[satirNo].yeni;
+    }
+    uygula(gun[satirNo].yeni);
+    return;
+  }
+  onbellekSil_(ad);
+  const r = sayfa_(ad).getRange(satirNo, 1, 1, b.length);
+  r.setValues([uygula(r.getValues()[0]).map(duzMetin_)]);
 }
 
 // ---------- Ayarlar ----------
@@ -250,15 +336,22 @@ function kimlik_(onEk) {
  * (Senaryo S5)
  */
 function kilitle_(fn) {
+  if (BIRIM_) return fn();
   const kilit = LockService.getScriptLock();
-  if (!kilit.tryLock(15000)) {
+  if (!kilit.tryLock(20000)) {
     throw hata('SISTEM_MESGUL', 'Sistem şu an yoğun. Birkaç saniye sonra tekrar deneyin; işleminiz kaydedilmedi.');
   }
+  BELLEK_ = {};                                  // kilitten önce okunanlar eskimiş olabilir
+  BIRIM_ = { ek: {}, gun: {}, fis: '' };
   try {
     const sonuc = fn();
-    SpreadsheetApp.flush();
+    birimYaz_();
     return sonuc;
+  } catch (e) {
+    if (!e.yazimHatasi) birimYaz_(HATADA_KALAN_);
+    throw e;
   } finally {
+    BIRIM_ = null; BELLEK_ = {};
     kilit.releaseLock();
   }
 }
@@ -280,6 +373,7 @@ function idempotentIslem_(kullanici, islem, istekId, fn) {
       return s;
     }
     const sonuc = fn();
+    if (BIRIM_.fis) sonuc.faturaKodu = BIRIM_.fis;
     kayitEkle_(SAYFA.ISTEK, { istekId: istekId, tarih: new Date(), kullaniciId: kullanici.kullaniciId, islem: islem, sonuc: JSON.stringify(sonuc) });
     return sonuc;
   });
@@ -287,6 +381,7 @@ function idempotentIslem_(kullanici, islem, istekId, fn) {
 
 // ---------- Denetim kaydı ----------
 function denetim_(kullaniciId, islem, sonuc, detay) {
+  if (detay && detay.musteriTel !== undefined) detay = Object.assign({}, detay, { musteriAd: '[gizli]', musteriTel: '[gizli]' });
   try {
     kayitEkle_(SAYFA.DENETIM, { tarih: new Date(), kullaniciId: kullaniciId || '-', islem: islem, sonuc: sonuc, detay: typeof detay === 'string' ? detay : JSON.stringify(detay || {}) });
   } catch (e) { console.error('Denetim kaydı yazılamadı', e); }
@@ -313,33 +408,35 @@ function sifreOzeti_(sifre, tuz) {
   return ozet;
 }
 
+/** Hatalı giriş sayacı önbellektedir: hesap kalıcı kilitlenmez, açık oturumlar düşmez, var olmayan adda da aynı davranır. */
+function girisAnahtari_(ad) { return 'hatali_' + ad; }
+function girisKilidiAc_(ad) { CacheService.getScriptCache().remove(girisAnahtari_(ad)); }
+
 /** İstemciden çağrılır: google.script.run.girisYap(kullaniciAdi, sifre) */
 function girisYap(kullaniciAdi, sifre) {
   try {
-    kullaniciAdi = String(kullaniciAdi || '').trim().toLowerCase();
-    if (!kullaniciAdi || !sifre) throw hata('GIRIS_HATALI', 'Kullanıcı adı ve şifre zorunludur.');
+    const ad = String(kullaniciAdi || '').trim().toLowerCase().slice(0, 60);
+    if (!ad || !sifre) throw hata('GIRIS_HATALI', 'Kullanıcı adı ve şifre zorunludur.');
+    const onbellek = CacheService.getScriptCache(), sinir = ayar_('MAKS_HATALI_GIRIS'), dk = ayar_('GIRIS_KILIT_DK');
+    const sayi = Number(onbellek.get(girisAnahtari_(ad)) || 0);
+    const kilit = function () { return hata('HESAP_KILITLI', 'Çok sayıda hatalı deneme yapıldı. ' + dk + ' dakika sonra tekrar deneyin ya da müdürünüzden şifre sıfırlama kodu alın.'); };
+    if (sayi >= sinir) throw kilit();
 
-    const k = kayitBul_(SAYFA.KULLANICI, 'kullaniciAdi', kullaniciAdi);
-    // Kullanıcı yok / şifre yanlış ayrımı YAPILMAZ (hesap adı tahminini zorlaştırır).
-    if (!k) { denetim_(kullaniciAdi, 'GIRIS', 'BASARISIZ', 'kullanıcı yok'); throw hata('GIRIS_HATALI', 'Kullanıcı adı veya şifre hatalı.'); }
-    if (k.kilitli === true) throw hata('HESAP_KILITLI', 'Hesabınız çok sayıda hatalı giriş nedeniyle kilitlendi. Müdürünüzden şifre sıfırlama kodu alıp "Şifremi unuttum" ekranından yeni şifre belirleyin.');
-    if (k.aktif !== true) throw hata('HESAP_PASIF', 'Hesabınız pasif durumdadır.');
-    // Şifresi hiç belirlenmemiş (davetli) hesap: sayaç artırılmaz, genel mesaj döner.
-    if (!k.sifreHash) { denetim_(k.kullaniciId, 'GIRIS', 'BASARISIZ', 'hesap etkinleştirilmemiş'); throw hata('GIRIS_HATALI', 'Kullanıcı adı veya şifre hatalı. Yeni personelseniz önce "Hesabımı oluştur" ekranından şifrenizi belirleyin.'); }
-
-    if (sifreOzeti_(String(sifre), k.tuz) !== k.sifreHash) {
-      const hatali = Number(k.hataliGiris || 0) + 1;
-      const kilitlenecek = hatali >= ayar_('MAKS_HATALI_GIRIS');
-      kayitGuncelle_(SAYFA.KULLANICI, k._satir, { hataliGiris: hatali, kilitli: kilitlenecek });
-      denetim_(k.kullaniciId, 'GIRIS', 'BASARISIZ', 'hatalı şifre #' + hatali);
-      if (kilitlenecek) {
-        uyariOlustur_(UYARI_TURU.HESAP_KILITLENDI, 'YUKSEK', String(k.lokasyonlar).split(',')[0], '', k.kullaniciId,
-          k.adSoyad + ' hesabı ' + hatali + ' hatalı denemeden sonra kilitlendi.');
-        throw hata('HESAP_KILITLI', 'Çok sayıda hatalı deneme: hesabınız kilitlendi. Yöneticinize başvurun.');
+    const k = kayitBul_(SAYFA.KULLANICI, 'kullaniciAdi', ad);
+    const ozet = sifreOzeti_(String(sifre), k ? k.tuz : 'yok');   // hesap yokken de hesaplanır: yanıt süresi ipucu vermesin
+    if (!k || !k.sifreHash || ozet !== k.sifreHash) {
+      onbellek.put(girisAnahtari_(ad), String(sayi + 1), dk * 60);
+      denetim_(k ? k.kullaniciId : ad, 'GIRIS', 'BASARISIZ', !k ? 'kullanıcı yok' : k.sifreHash ? 'hatalı şifre #' + (sayi + 1) : 'hesap etkinleştirilmemiş');
+      if (sayi + 1 >= sinir) {
+        if (k) uyariOlustur_(UYARI_TURU.HESAP_KILITLENDI, 'YUKSEK', String(k.lokasyonlar).split(',')[0], '', k.kullaniciId, k.adSoyad + ' hesabına ' + sinir + ' kez hatalı şifre girildi; yeni girişler ' + dk + ' dakika durduruldu.');
+        throw kilit();
       }
-      throw hata('GIRIS_HATALI', 'Kullanıcı adı veya şifre hatalı. Kalan deneme: ' + (ayar_('MAKS_HATALI_GIRIS') - hatali));
+      // Hesabın var olup olmadığı hiçbir mesajdan anlaşılmaz.
+      throw hata('GIRIS_HATALI', 'Kullanıcı adı veya şifre hatalı. ' + sinir + ' hatalı denemede giriş ' + dk + ' dakika durur. Yeni personelseniz önce "Hesabımı oluştur" ekranını kullanın.');
     }
-
+    if (k.kilitli === true) throw hata('HESAP_KILITLI', 'Hesabınız kilitli. Müdürünüzden şifre sıfırlama kodu alın.');
+    if (k.aktif !== true) throw hata('HESAP_PASIF', 'Hesabınız pasif durumdadır.');
+    girisKilidiAc_(ad);
     kayitGuncelle_(SAYFA.KULLANICI, k._satir, { hataliGiris: 0, sonGiris: new Date() });
     denetim_(k.kullaniciId, 'GIRIS', 'BASARILI', '');
     return guvenliYanit_({ ok: true, data: oturumAc_(k) });
@@ -444,6 +541,7 @@ function sifreBelirle_(kullaniciAdi, yeniSifre) {
   const tuz = Utilities.getUuid();
   kayitGuncelle_(SAYFA.KULLANICI, k._satir, { tuz: tuz, sifreHash: sifreOzeti_(yeniSifre, tuz), hataliGiris: 0, kilitli: false,
     kodHash: '', kodTuz: '', kodTuru: '', kodSonGecerlilik: '', kodHataliDeneme: 0, oturumSurumu: Number(k.oturumSurumu || 0) + 1 });
+  girisKilidiAc_(k.kullaniciAdi);
   denetim_('EDITOR', 'SIFRE_SIFIRLAMA', 'BASARILI', kullaniciAdi);
 }
 
@@ -527,6 +625,7 @@ function koduKullan_(kullaniciAdi, kod, yeniSifre, tur) {
     kayitGuncelle_(SAYFA.KULLANICI, k._satir, { tuz: tuz, sifreHash: sifreOzeti_(yeniSifre, tuz), kodHash: '', kodTuz: '', kodTuru: '', kodSonGecerlilik: '',
       kodHataliDeneme: 0, hataliGiris: 0, kilitli: false, oturumSurumu: yeniSurum, sonGiris: new Date() });
     denetim_(k.kullaniciId, tur === KOD_TURU.AKTIVASYON ? 'HESAP_ETKINLESTI' : 'SIFRE_SIFIRLANDI', 'BASARILI', '');
+    girisKilidiAc_(k.kullaniciAdi);
     k.oturumSurumu = yeniSurum;
     return oturumAc_(k);
   });
@@ -570,21 +669,22 @@ function lokasyonListesi_(v) {
   return (Array.isArray(v) ? v : String(v || '').split(',')).map(function (x) { return String(x).trim(); }).filter(String);
 }
 
-function hesapDurumu_(k) {
+function hesapDurumu_(k, kilitliler) {
   if (k.aktif !== true) return 'PASIF';
   if (!k.sifreHash) return 'DAVETLI';
-  if (k.kilitli === true) return 'KILITLI';
+  if (k.kilitli === true || (kilitliler && kilitliler[girisAnahtari_(k.kullaniciAdi)] >= ayar_('MAKS_HATALI_GIRIS'))) return 'KILITLI';
   return 'AKTIF';
 }
 
 function kullaniciListesi_(yonetici) {
   const simdi = Date.now();
-  return tumKayitlar_(SAYFA.KULLANICI)
-    .filter(function (k) { return yonetebilirMi_(yonetici, k) || k.kullaniciId === yonetici.kullaniciId; })
+  const liste = tumKayitlar_(SAYFA.KULLANICI).filter(function (k) { return yonetebilirMi_(yonetici, k) || k.kullaniciId === yonetici.kullaniciId; });
+  const kilitliler = CacheService.getScriptCache().getAll(liste.map(function (k) { return girisAnahtari_(k.kullaniciAdi); }));
+  return liste
     .map(function (k) {
       const kodVar = !!k.kodHash && new Date(k.kodSonGecerlilik).getTime() > simdi;
       return { kullaniciId: k.kullaniciId, kullaniciAdi: k.kullaniciAdi, adSoyad: k.adSoyad, rol: k.rol, lokasyonlar: k.lokasyonlar,
-        durum: hesapDurumu_(k), kodTuru: kodVar ? k.kodTuru : '', kodSonGecerlilik: kodVar ? k.kodSonGecerlilik : '',
+        durum: hesapDurumu_(k, kilitliler), kodTuru: kodVar ? k.kodTuru : '', kodSonGecerlilik: kodVar ? k.kodSonGecerlilik : '',
         sonGiris: k.sonGiris || '', yonetilebilir: yonetebilirMi_(yonetici, k), ben: k.kullaniciId === yonetici.kullaniciId };
     });
 }
@@ -714,6 +814,18 @@ function rotalar_() {
     transferListesi:    { roller: [A, B, M, P, D],       fn: transferListesi_ },
     transferTeslimAl:   { roller: [A, B, M, P, D],       fn: transferTeslimAl_ },
     transferReddet:     { roller: [A, B, M],             fn: transferReddet_ },
+    transferIptal:      { roller: [A, B, M, P, D],       fn: transferIptal_ },
+    islemGeriAl:        { roller: [A, B, M, P, D, O],    fn: islemGeriAl_ },
+    islemDurumu:        { roller: [A, B, M, P, D, O],    fn: islemDurumu_ },
+    sorunBildir:        { roller: [A, B, M, P, D, O],    fn: sorunBildir_ },
+    urunDurumu:         { roller: [A, B, M, P, D, O, X], fn: urunDurumu_ },
+    transferOnerileri:  { roller: [A, B, M, P, D],       fn: transferOnerileri_ },
+    talepListesi:       { roller: [A, B, M, P, D],       fn: talepListesi_ },
+    talepOlustur:       { roller: [A, B, M, P],          fn: talepOlustur_ },
+    talepOnayla:        { roller: [A, B, M, P, D],       fn: talepOnayla_ },
+    talepReddet:        { roller: [A, B, M, P, D],       fn: talepReddet_ },
+    talepTeslim:        { roller: [A, B, M, P],          fn: talepTeslim_ },   // DEPO satış/teslim yapamaz
+    talepIptal:         { roller: [A, B, M, P, D],       fn: talepIptal_ },
     sayimGir:           { roller: [A, B, M, P, D],       fn: sayimGir_ },
     bekleyenSayimlar:   { roller: [A, B, M],             fn: bekleyenSayimlar_ },
     sayimOnayla:        { roller: [A, B, M],             fn: sayimOnayla_ },
@@ -731,6 +843,7 @@ function rotalar_() {
 /** İstemciden çağrılır: google.script.run.api('stokCikis', token, {...}) */
 function api(islem, token, payload) {
   let kullanici = null;
+  BELLEK_ = {};
   try {
     const rota = rotalar_()[islem];
     if (!rota) throw hata('GECERSIZ_ISLEM', 'Tanımsız işlem: ' + islem);
@@ -744,7 +857,7 @@ function api(islem, token, payload) {
   } catch (e) {
     if (kullanici && e.code && e.code !== 'OTURUM_YOK') denetim_(kullanici.kullaniciId, islem, 'RED:' + e.code, e.message);
     return hataYaniti_(e);
-  }
+  } finally { BELLEK_ = {}; }
 }
 
 /** google.script.run Date nesnesi taşıyamaz → JSON'a çevirip geri al (tarihler ISO metin olur). */
@@ -764,7 +877,7 @@ function hataYaniti_(e) {
 function anaVeri_(kullanici) {
   const lokasyonlar = tumKayitlar_(SAYFA.LOKASYON).filter(function (l) { return l.aktif === true; })
     .map(function (l) { return { lokasyonId: l.lokasyonId, ad: l.ad, il: l.il, tur: l.tur, yetkili: lokasyonYetkisiVarMi_(kullanici, l.lokasyonId) }; });
-  const raflar = tumKayitlar_(SAYFA.RAF).filter(function (r) { return r.aktif === true && lokasyonYetkisiVarMi_(kullanici, r.lokasyonId); })
+  const raflar = tumKayitlar_(SAYFA.RAF).filter(function (r) { return r.aktif === true && r.tur !== RAF_TURU.AYRILMIS && lokasyonYetkisiVarMi_(kullanici, r.lokasyonId); })
     .map(function (r) { return { rafId: r.rafId, lokasyonId: r.lokasyonId, rafKodu: r.rafKodu, tur: r.tur }; });
   return {
     kullanici: kullanici,
@@ -783,7 +896,8 @@ function buyukHarf_(s) { return String(s || '').toLocaleUpperCase('tr-TR').trim(
 
 // ---------- Ortak doğrulamalar ----------
 function urunGetir_(urunKodu) {
-  const u = kayitBul_(SAYFA.URUN, 'urunKodu', buyukHarf_(urunKodu));
+  // İkinci deneme: Türkçe büyütmede "gri" → "GRİ" olur, kodda ise "GRI" yazar.
+  const u = kayitBul_(SAYFA.URUN, 'urunKodu', buyukHarf_(urunKodu)) || kayitBul_(SAYFA.URUN, 'urunKodu', String(urunKodu || '').trim().toUpperCase());
   if (!u) throw hata('URUN_YOK', '"' + urunKodu + '" kodlu ürün bulunamadı. Kodu kontrol edin veya ada göre arayın.');
   return u;
 }
@@ -805,6 +919,7 @@ function rafDogrula_(rafId, lokasyonId) {
   const r = kayitBul_(SAYFA.RAF, 'rafId', rafId);
   if (!r || r.aktif !== true) throw hata('RAF_YOK', 'Geçersiz veya pasif raf: ' + rafId);
   if (r.lokasyonId !== lokasyonId) throw hata('YANLIS_RAF', 'Seçilen raf (' + r.rafKodu + ') ' + lokasyonId + ' lokasyonuna ait değil.');
+  if (r.tur === RAF_TURU.AYRILMIS) throw hata('AYRILMIS_RAF', 'Bu raftaki ürünler müşterilere ayrılmıştır. İşlemi Ayırma Talepleri ekranından yapın.');
   return r;
 }
 
@@ -851,7 +966,7 @@ function alternatifStoklar_(urunKodu, haricLokasyonId, haricRafId) {
   return tumKayitlar_(SAYFA.STOK)
     .filter(function (s) {
       return s.urunKodu === urunKodu && Number(s.miktar) > 0 && !(s.lokasyonId === haricLokasyonId && s.rafId === haricRafId) &&
-        raflar[s.rafId] && raflar[s.rafId].tur !== RAF_TURU.IADE;
+        satilabilirRaf_(raflar[s.rafId]);
     })
     .map(function (s) {
       return { lokasyonId: s.lokasyonId, lokasyonAdi: loklar[s.lokasyonId] ? loklar[s.lokasyonId].ad : s.lokasyonId, rafId: s.rafId, rafKodu: raflar[s.rafId].rafKodu, miktar: Number(s.miktar), ayniLokasyon: s.lokasyonId === haricLokasyonId };
@@ -865,18 +980,22 @@ function indeksle_(dizi, alan) { const o = {}; dizi.forEach(function (x) { o[x[a
 // ---------- Arama ----------
 /** Kod, barkod veya ad ile arama. Bulunamazsa benzer kodlar önerilir. (Senaryo S1) */
 function urunAra_(kullanici, p) {
-  const q = buyukHarf_(p.q);
+  const q = buyukHarf_(p.q), kodQ = String(p.q || '').trim().toUpperCase();
   if (q.length < 2) throw hata('ARAMA_KISA', 'En az 2 karakter girin.');
   const urunler = tumKayitlar_(SAYFA.URUN);
-  const tam = urunler.filter(function (u) { return u.urunKodu === q || String(u.barkod) === q; });
+  const tam = urunler.filter(function (u) { return u.urunKodu === q || u.urunKodu === kodQ || String(u.barkod) === q; });
   const sonuc = tam.length ? tam : urunler.filter(function (u) {
-    return [u.urunKodu, u.urunAdi, u.modelKodu, u.kategori, u.altKategori].some(function (alan) { return buyukHarf_(alan).indexOf(q) >= 0; });
+    return [u.urunKodu, u.urunAdi, u.modelKodu, u.kategori, u.altKategori].some(function (alan) { return buyukHarf_(alan).indexOf(q) >= 0; }) || u.urunKodu.indexOf(kodQ) >= 0;
   });
-  const benzerler = sonuc.length ? [] : urunler
+  const ad = sonuc.length ? null : adDuzelt_(p.q, urunler);   // yazım hatası: eblise → elbise (Senaryo.gs)
+  if (ad && ad.kesin) return { urunler: ad.urunler.slice(0, 25).map(urunOzet_), benzerler: [], duzeltme: ad.metin };
+  let benzerler = sonuc.length ? [] : urunler
     .map(function (u) { return { u: u, d: levenshtein_(q, u.urunKodu) }; })
     .filter(function (x) { return x.d <= 3; })
     .sort(function (a, b) { return a.d - b.d; }).slice(0, 5).map(function (x) { return urunOzet_(x.u); });
-  return { urunler: sonuc.slice(0, 25).map(urunOzet_), benzerler: benzerler };
+  const adla = ad && (!benzerler.length || !/\d/.test(q));     // rakam varsa önce benzer kodlar önerilir
+  if (adla) benzerler = ad.urunler.slice(0, 25).map(urunOzet_);
+  return { urunler: sonuc.slice(0, 25).map(urunOzet_), benzerler: benzerler, duzeltme: adla ? ad.metin : '' };
 }
 
 /**
@@ -888,7 +1007,7 @@ function urunListesi_(kullanici) {
   const toplam = {}, satilabilir = {}, benim = {};
   tumKayitlar_(SAYFA.STOK).forEach(function (s) {
     const m = Number(s.miktar) || 0, k = s.urunKodu;
-    const satis = raflar[s.rafId] && raflar[s.rafId].tur !== RAF_TURU.IADE;
+    const satis = satilabilirRaf_(raflar[s.rafId]);
     toplam[k] = (toplam[k] || 0) + m;
     if (satis) satilabilir[k] = (satilabilir[k] || 0) + m;
     if (satis && lokasyonYetkisiVarMi_(kullanici, s.lokasyonId)) benim[k] = (benim[k] || 0) + m;
@@ -935,7 +1054,7 @@ function stokSorgula_(kullanici, p) {
     .map(function (s) {
       const r = raflar[s.rafId] || {}, l = loklar[s.lokasyonId] || {};
       return { lokasyonId: s.lokasyonId, lokasyonAdi: l.ad, il: l.il, rafId: s.rafId, rafKodu: r.rafKodu, rafTuru: r.tur,
-        miktar: Number(s.miktar), satilabilir: r.tur !== RAF_TURU.IADE, benim: lokasyonYetkisiVarMi_(kullanici, s.lokasyonId) };
+        miktar: Number(s.miktar), satilabilir: satilabilirRaf_(raflar[s.rafId]), benim: lokasyonYetkisiVarMi_(kullanici, s.lokasyonId) };
     })
     .sort(function (a, b) { return (b.benim - a.benim) || a.lokasyonId.localeCompare(b.lokasyonId); });
   const yolda = tumKayitlar_(SAYFA.TRANSFER)
@@ -943,7 +1062,8 @@ function stokSorgula_(kullanici, p) {
     .map(function (t) { return { transferId: t.transferId, kaynak: t.kaynakLokasyonId, hedef: t.hedefLokasyonId, miktar: Number(t.miktar) }; });
   const toplam = satirlar.reduce(function (s, x) { return s + x.miktar; }, 0);
   const satilabilir = satirlar.filter(function (x) { return x.satilabilir; }).reduce(function (s, x) { return s + x.miktar; }, 0);
-  return { urun: urunOzet_(urun), satirlar: satirlar, yolda: yolda, toplam: toplam, satilabilirToplam: satilabilir };
+  const ayrilmis = satirlar.filter(function (x) { return x.rafTuru === RAF_TURU.AYRILMIS; }).reduce(function (s, x) { return s + x.miktar; }, 0);
+  return { ayrilmisToplam: ayrilmis, urun: urunOzet_(urun), satirlar: satirlar, yolda: yolda, toplam: toplam, satilabilirToplam: satilabilir };
 }
 
 // ---------- Hareket geçmişi ----------
@@ -953,8 +1073,10 @@ function hareketGecmisi_(kullanici, p) {
   const kullanicilar = indeksle_(tumKayitlar_(SAYFA.KULLANICI), 'kullaniciId');
   const raflar = indeksle_(tumKayitlar_(SAYFA.RAF), 'rafId');
   const yonetici = yoneticiMi_(kullanici) || kullanici.rol === ROL.DENETCI;
-  const urunKodu = p.urunKodu ? buyukHarf_(p.urunKodu) : '';
-  return tumKayitlar_(SAYFA.HAREKET)
+  const urunKodu = p.urunKodu ? String(p.urunKodu).trim().toUpperCase() : '';
+  const hepsi = tumKayitlar_(SAYFA.HAREKET), iptal = {};
+  hepsi.forEach(function (h) { if (h.tur === HAREKET.IPTAL) iptal[String(h.referans).slice(IPTAL_ONEK.length)] = true; });
+  return hepsi
     .filter(function (h) {
       if (!lokasyonYetkisiVarMi_(kullanici, h.lokasyonId)) return false;
       if (!yonetici && p.kullaniciId && p.kullaniciId !== kullanici.kullaniciId) return false;
@@ -968,7 +1090,9 @@ function hareketGecmisi_(kullanici, p) {
     .map(function (h) {
       return { hareketId: h.hareketId, tarih: h.tarih, tur: h.tur, urunKodu: h.urunKodu, lokasyonId: h.lokasyonId,
         rafKodu: (raflar[h.rafId] || {}).rafKodu || h.rafId, miktar: Number(h.miktar), oncekiMiktar: h.oncekiMiktar, sonrakiMiktar: h.sonrakiMiktar,
-        kullanici: (kullanicilar[h.kullaniciId] || {}).adSoyad || h.kullaniciId, referans: h.referans, aciklama: h.aciklama };
+        kullanici: (kullanicilar[h.kullaniciId] || {}).adSoyad || h.kullaniciId, referans: h.referans, aciklama: h.aciklama,
+        geriAlindi: iptal[h.hareketId] === true,
+        geriAlinabilir: !iptal[h.hareketId] && kullanici.rol !== ROL.DENETCI && GERI_ALINABILIR.indexOf(h.tur) >= 0 && geriAlmaYetkisi_(kullanici, h.kullaniciId, h.tarih) };
     });
 }
 
@@ -999,7 +1123,7 @@ function stokDegistir_(lokasyonId, rafId, urunKodu, delta, kullanici) {
 
 function hareketYaz_(h) {
   const id = kimlik_('H');
-  kayitEkle_(SAYFA.HAREKET, Object.assign({ hareketId: id, tarih: new Date() }, h));
+  kayitEkle_(SAYFA.HAREKET, Object.assign({ hareketId: id, tarih: new Date(), faturaKodu: BIRIM_ ? fisKodu_() : '' }, h));
   return id;
 }
 
@@ -1031,12 +1155,15 @@ function stokGiris_(kullanici, p) {
   const raf = rafDogrula_(p.rafId, p.lokasyonId);
   // Hasarlı iade satış rafına konamaz (Senaryo E7)
   if (p.hasarli === true && raf.tur !== RAF_TURU.IADE) throw hata('YANLIS_RAF', 'Hasarlı ürün yalnızca İADE/HASARLI rafına alınabilir, satış/depo rafına konamaz.');
+  if (tur === HAREKET.GIRIS && !String(p.referans || '').trim()) throw hata('EKSIK_BILGI', 'Mal kabul için irsaliye numarası zorunludur.');
   if (tur === HAREKET.IADE_GIRIS && !p.referans) throw hata('EKSIK_BILGI', 'İade girişi için sipariş/fiş numarası zorunludur.');
   const adet = miktarDogrula_(p.miktar, p.birim, urun, kullanici, p.buyukMiktarOnayi);
 
   return idempotentIslem_(kullanici, 'stokGiris', p.istekId, function () {
+    benzerIslemKontrol_(kullanici, tur, urun.urunKodu, p.rafId, adet, p);
+    const fissiz = tur === HAREKET.IADE_GIRIS && iadeKontrol_(kullanici, p, urun, adet);
     const r = stokHareketi_(kullanici, { istekId: p.istekId, tur: tur, urunKodu: urun.urunKodu, lokasyonId: p.lokasyonId, rafId: p.rafId,
-      miktar: adet, referans: p.referans, aciklama: (p.hasarli ? '[HASARLI] ' : '') + (p.aciklama || '') });
+      miktar: adet, referans: p.referans, aciklama: (fissiz ? '[FİŞ BULUNAMADI] ' : '') + (p.hasarli ? '[HASARLI] ' : '') + (p.aciklama || '') });
     kritikStokKontrol_(p.lokasyonId, urun);
     return { mesaj: adet + ' adet ' + urunEtiketi_(urun) + ' → ' + raf.rafKodu + ' rafına eklendi.', hareketId: r.hareketId, yeniMiktar: r.sonra };
   });
@@ -1065,11 +1192,18 @@ function stokCikis_(kullanici, p) {
     if (lok.tur !== LOKASYON_TURU.MERKEZ_DEPO) throw hata('YANLIS_LOKASYON', 'Online siparişler yalnızca Merkez Depo\'dan karşılanır.');
     if (!p.referans) throw hata('EKSIK_BILGI', 'Online çıkış için sipariş numarası zorunludur.');
   }
+  if (tur === HAREKET.SATIS_CIKIS && lok.tur !== LOKASYON_TURU.MAGAZA) throw hata('YANLIS_LOKASYON', 'Merkez depoda mağaza satışı yapılamaz. Online sipariş çıkışı seçin ya da ürünü mağazaya transfer edin.');
+  if (tur === HAREKET.FIRE_CIKIS && !String(p.aciklama || '').trim()) throw hata('EKSIK_BILGI', 'Fire/imha için açıklama zorunludur.');
   if (raf.tur === RAF_TURU.IADE && tur !== HAREKET.FIRE_CIKIS) throw hata('YANLIS_RAF', 'İade/hasarlı rafından satış yapılamaz.');
   const adet = miktarDogrula_(p.miktar, p.birim, urun, kullanici, p.buyukMiktarOnayi);
+  if (tur === HAREKET.SATIS_CIKIS && adet > ayar_('BELGESIZ_SATIS_ADET') && !String(p.referans || '').trim()) {
+    throw hata('EKSIK_BILGI', ayar_('BELGESIZ_SATIS_ADET') + ' adedin üzerindeki satışta fiş numarası zorunludur.');
+  }
 
   return idempotentIslem_(kullanici, 'stokCikis', p.istekId, function () {
     // Kontrol KİLİT İÇİNDE stokDegistir_ tarafından yapılır → eşzamanlı iki çıkışta ikincisi yetersiz stok alır (S5).
+    benzerIslemKontrol_(kullanici, tur, urun.urunKodu, p.rafId, -adet, p);
+    degisenStokKontrol_(kullanici, p, p.lokasyonId, p.rafId, urun.urunKodu, adet);
     const r = stokHareketi_(kullanici, { istekId: p.istekId, tur: tur, urunKodu: urun.urunKodu, lokasyonId: p.lokasyonId, rafId: p.rafId,
       miktar: -adet, referans: p.referans, aciklama: p.aciklama });
     const kritik = kritikStokKontrol_(p.lokasyonId, urun);
@@ -1102,6 +1236,9 @@ function transferBaslat_(kullanici, p) {
   if (ayniLokasyon) {
     const hedefRaf = rafDogrula_(p.hedefRafId, p.hedefLokasyonId);
     if (hedefRaf.rafId === kaynakRaf.rafId) throw hata('AYNI_RAF', 'Kaynak ve hedef raf aynı olamaz.');
+    if (kaynakRaf.tur === RAF_TURU.IADE && hedefRaf.tur !== RAF_TURU.IADE && !(yoneticiMi_(kullanici) && String(p.aciklama || '').trim())) {
+      throw hata('IADE_RAFI', 'İADE rafındaki ürün satışa dönemez. Ürün kontrol edilip sağlam bulunduysa müdür, açıklama yazarak taşıyabilir.');
+    }
     return idempotentIslem_(kullanici, 'rafTransfer', p.istekId, function () {
       const ref = kimlik_('RT');
       stokHareketi_(kullanici, { istekId: p.istekId, tur: HAREKET.RAF_TRANSFER_CIKIS, urunKodu: urun.urunKodu, lokasyonId: p.kaynakLokasyonId, rafId: kaynakRaf.rafId, miktar: -adet, referans: ref, aciklama: p.aciklama });
@@ -1112,6 +1249,8 @@ function transferBaslat_(kullanici, p) {
   }
 
   return idempotentIslem_(kullanici, 'transferBaslat', p.istekId, function () {
+    benzerIslemKontrol_(kullanici, HAREKET.TRANSFER_CIKIS, urun.urunKodu, kaynakRaf.rafId, -adet, p);
+    degisenStokKontrol_(kullanici, p, p.kaynakLokasyonId, kaynakRaf.rafId, urun.urunKodu, adet);
     const tid = kimlik_('TR');
     stokHareketi_(kullanici, { istekId: p.istekId, tur: HAREKET.TRANSFER_CIKIS, urunKodu: urun.urunKodu, lokasyonId: p.kaynakLokasyonId, rafId: kaynakRaf.rafId, miktar: -adet, referans: tid, aciklama: '→ ' + p.hedefLokasyonId + ' ' + (p.aciklama || '') });
     kayitEkle_(SAYFA.TRANSFER, { transferId: tid, urunKodu: urun.urunKodu, miktar: adet, kaynakLokasyonId: p.kaynakLokasyonId, kaynakRafId: kaynakRaf.rafId,
@@ -1123,7 +1262,8 @@ function transferBaslat_(kullanici, p) {
 
 /** Kullanıcının lokasyonlarına gelen ve oradan giden açık transferler. */
 function transferListesi_(kullanici, p) {
-  const sadeceAcik = p.tumu !== true;
+  gecikmeTara_();
+  const sadeceAcik = p.tumu !== true, sinir = ayar_('TRANSFER_GECIKME_SAAT'), raflar = indeksle_(tumKayitlar_(SAYFA.RAF), 'rafId');
   return tumKayitlar_(SAYFA.TRANSFER)
     .filter(function (t) {
       const ilgili = lokasyonYetkisiVarMi_(kullanici, t.hedefLokasyonId) || lokasyonYetkisiVarMi_(kullanici, t.kaynakLokasyonId);
@@ -1131,7 +1271,10 @@ function transferListesi_(kullanici, p) {
     })
     .reverse().slice(0, 100)
     .map(function (t) {
-      return { transferId: t.transferId, urunKodu: t.urunKodu, miktar: Number(t.miktar), kaynak: t.kaynakLokasyonId, hedef: t.hedefLokasyonId,
+      const saat = Math.floor((Date.now() - new Date(t.baslamaTarihi).getTime()) / 3600000);
+      return { iadeden: (raflar[t.kaynakRafId] || {}).tur === RAF_TURU.IADE, bekleyenSaat: saat, gecikti: t.durum === TRANSFER_DURUM.YOLDA && saat >= sinir,
+        geriCagrilabilir: t.durum === TRANSFER_DURUM.YOLDA && lokasyonYetkisiVarMi_(kullanici, t.kaynakLokasyonId) && geriAlmaYetkisi_(kullanici, t.baslatan, t.baslamaTarihi),
+        transferId: t.transferId, urunKodu: t.urunKodu, miktar: Number(t.miktar), kaynak: t.kaynakLokasyonId, hedef: t.hedefLokasyonId,
         durum: t.durum, baslamaTarihi: t.baslamaTarihi, gelen: lokasyonYetkisiVarMi_(kullanici, t.hedefLokasyonId), teslimMiktar: t.teslimMiktar };
     });
 }
@@ -1148,6 +1291,8 @@ function transferTeslimAl_(kullanici, p) {
     if (t.durum !== TRANSFER_DURUM.YOLDA) throw hata('TRANSFER_DURUMU', 'Bu transfer zaten "' + t.durum + '" durumunda; tekrar teslim alınamaz.');
     lokasyonYetkisiKontrol_(kullanici, t.hedefLokasyonId);
     const raf = rafDogrula_(p.hedefRafId, t.hedefLokasyonId);
+    const kaynakRaf = kayitBul_(SAYFA.RAF, 'rafId', t.kaynakRafId);
+    if (kaynakRaf && kaynakRaf.tur === RAF_TURU.IADE && raf.tur !== RAF_TURU.IADE) throw hata('IADE_RAFI', 'Bu ürün İADE rafından gönderildi (hasarlı olabilir). Yalnızca İADE rafına teslim alın.');
     const gonderilen = Number(t.miktar);
     const teslim = Number(p.teslimMiktar);
     if (!Number.isInteger(teslim) || teslim < 0 || teslim > gonderilen) {
@@ -1193,7 +1338,7 @@ function transferReddet_(kullanici, p) {
  *
  * İş kuralı:
  *  - PERSONEL sayım girer; fark varsa stok DEĞİŞMEZ, kayıt ONAY_BEKLIYOR olur ve müdüre uyarı düşer.
- *  - MUDUR/ADMIN girdiği sayımda fark anında uygulanır (denetim kaydıyla).
+ *  - MUDUR/ADMIN girdiği sayımda küçük fark anında uygulanır; SAYIM_ONAY_ADET üstünü başka bir yönetici onaylar.
  *  - Onayda fark (sayılan − sistem) DELTA olarak uygulanır; sayımdan sonra satış olduysa
  *    mutlak değer yazmak o satışı yok ederdi. Bu durum onaylayana ayrıca bildirilir.
  */
@@ -1208,9 +1353,12 @@ function sayimGir_(kullanici, p) {
   if (p.sayilanMiktar === '' || !Number.isInteger(sayilan) || sayilan < 0) throw hata('GECERSIZ_MIKTAR', 'Sayılan miktar 0 veya pozitif tam sayı olmalıdır.');
 
   return idempotentIslem_(kullanici, 'sayimGir', p.istekId, function () {
+    // Bekleyen sayım varken ikincisi işlenirse aynı fark stoka iki kez uygulanırdı.
+    const bekleyen = tumKayitlar_(SAYFA.SAYIM).some(function (s) { return s.durum === SAYIM_DURUM.ONAY_BEKLIYOR && s.rafId === raf.rafId && s.urunKodu === urun.urunKodu; });
+    if (bekleyen) throw hata('SAYIM_BEKLIYOR', 'Bu raf ve ürün için onay bekleyen bir sayım var. Önce o sayım onaylanmalı ya da reddedilmeli.');
     const sistem = rafStogu_(p.lokasyonId, raf.rafId, urun.urunKodu);
     const fark = sayilan - sistem;
-    const yetkili = yoneticiMi_(kullanici);
+    const yetkili = yoneticiMi_(kullanici) && Math.abs(fark) <= ayar_('SAYIM_ONAY_ADET');   // büyük farkı ikinci bir yönetici onaylar
     const sid = kimlik_('SY');
     let durum, mesaj;
     if (fark === 0) {
@@ -1223,7 +1371,7 @@ function sayimGir_(kullanici, p) {
       durum = SAYIM_DURUM.ONAY_BEKLIYOR;
       uyariOlustur_(UYARI_TURU.SAYIM_FARKI, Math.abs(fark) >= 5 ? 'YUKSEK' : 'ORTA', p.lokasyonId, urun.urunKodu, sid,
         raf.rafKodu + ' / ' + urunEtiketi_(urun) + ': sistem ' + sistem + ', sayılan ' + sayilan + ' (fark ' + fark + '). Onay bekliyor.');
-      mesaj = 'Fark tespit edildi (' + (fark > 0 ? '+' : '') + fark + '). Stok değiştirilmedi; müdür onayına gönderildi.';
+      mesaj = 'Fark tespit edildi (' + (fark > 0 ? '+' : '') + fark + '). Stok değiştirilmedi; ' + (yoneticiMi_(kullanici) ? 'fark büyük olduğu için başka bir yöneticinin' : 'müdür') + ' onayına gönderildi.';
     }
     kayitEkle_(SAYFA.SAYIM, { sayimId: sid, tarih: new Date(), lokasyonId: p.lokasyonId, rafId: raf.rafId, urunKodu: urun.urunKodu, sistemMiktar: sistem,
       sayilanMiktar: sayilan, fark: fark, durum: durum, sayan: kullanici.kullaniciId, onaylayan: durum === SAYIM_DURUM.ONAYLANDI ? kullanici.kullaniciId : '',
@@ -1300,7 +1448,7 @@ function kritikStokKontrol_(lokasyonId, urun) {
   const lok = kayitBul_(SAYFA.LOKASYON, 'lokasyonId', lokasyonId);
   const raflar = indeksle_(tumKayitlar_(SAYFA.RAF), 'rafId');
   const toplam = tumKayitlar_(SAYFA.STOK)
-    .filter(function (s) { return s.lokasyonId === lokasyonId && s.urunKodu === urun.urunKodu && raflar[s.rafId] && raflar[s.rafId].tur !== RAF_TURU.IADE; })
+    .filter(function (s) { return s.lokasyonId === lokasyonId && s.urunKodu === urun.urunKodu && satilabilirRaf_(raflar[s.rafId]); })
     .reduce(function (t, s) { return t + Number(s.miktar); }, 0);
   const esik = Number(urun.kritikSeviye) * (lok && lok.tur === LOKASYON_TURU.MERKEZ_DEPO ? ayar_('MERKEZ_KRITIK_CARPAN') : 1);
   const ref = 'KRITIK:' + lokasyonId + ':' + urun.urunKodu;
@@ -1314,6 +1462,7 @@ function kritikStokKontrol_(lokasyonId, urun) {
 }
 
 function uyariListesi_(kullanici, p) {
+  gecikmeTara_();
   return tumKayitlar_(SAYFA.UYARI)
     .filter(function (u) {
       return (p.tumu === true || u.durum === 'ACIK') && (tumLokasyonMu_(kullanici) || (u.lokasyonId && lokasyonYetkisiVarMi_(kullanici, u.lokasyonId)));
@@ -1335,11 +1484,35 @@ function uyariKapat_(kullanici, p) {
 
 // ---------- Periyodik kontroller (zaman tetikleyicisi) ----------
 /** Kurulum.gs → tetikleyiciKur() ile 6 saatte bir çalışır. */
-function periyodikKontrol() {
+function periyodikKontrol(olay) {
+  // Web'den google.script.run ile çağrılamasın: yalnız kurulu zamanlayıcı ya da editör.
+  const zamanlayici = olay && olay.triggerUid && ScriptApp.getProjectTriggers().some(function (t) { return t.getUniqueId() === String(olay.triggerUid); });
+  if (!zamanlayici) editorKontrol_();
   kilitle_(function () {
     transferGecikmeKontrol_();
     tutarlilikKontrol_({ kullaniciId: 'SISTEM', rol: ROL.ADMIN, lokasyonlar: [] });
   });
+}
+
+/** Müşteri iadesi, sistemdeki bir satışla eşleşmeli. true: fiş bulunamadı ama müdür açıklamayla onayladı. Kilit içinde çağrılır. */
+function iadeKontrol_(kullanici, p, urun, adet) {
+  const ref = sadeHarf_(p.referans).trim(), iptal = {}, no = {};   // büyük/küçük ve Türkçe harf farkı önemsiz
+  const liste = tumKayitlar_(SAYFA.HAREKET);
+  liste.forEach(function (h) { if (h.tur === HAREKET.IPTAL) iptal[String(h.referans).slice(IPTAL_ONEK.length)] = true; });
+  const gecerli = liste.filter(function (h) { return h.urunKodu === urun.urunKodu && !iptal[h.hareketId]; });
+  let kalan = 0;
+  gecerli.forEach(function (h) {
+    if ([HAREKET.SATIS_CIKIS, HAREKET.ONLINE_CIKIS, HAREKET.AYIRMA_TESLIM].indexOf(h.tur) < 0) return;
+    if (sadeHarf_(h.referans) !== ref && sadeHarf_(h.faturaKodu) !== ref) return;
+    kalan -= Number(h.miktar);
+    [sadeHarf_(h.referans), sadeHarf_(h.faturaKodu)].forEach(function (x) { if (x) no[x] = true; });
+  });
+  const satilan = kalan;
+  gecerli.forEach(function (h) { if (h.tur === HAREKET.IADE_GIRIS && no[sadeHarf_(h.referans)]) kalan -= Number(h.miktar); });
+  if (adet <= kalan) return false;
+  if (yoneticiMi_(kullanici) && String(p.aciklama || '').trim()) return true;
+  throw hata('IADE_ESLESMEDI', (satilan > 0 ? 'Bu fişte iade edilebilecek ' + Math.max(0, kalan) + ' adet kaldı.' : '"' + p.referans + '" numaralı satışta bu ürün bulunamadı.') +
+    ' Fiş numarasını (FAT-…) ya da sipariş numarasını kontrol edin. Fiş yoksa müdür, açıklama yazarak kabul edebilir.');
 }
 
 /** YOLDA kalan transferler. (Senaryo S8) */
@@ -1354,6 +1527,12 @@ function transferGecikmeKontrol_() {
       uyariOlustur_(UYARI_TURU.TRANSFER_GECIKME, 'YUKSEK', t.kaynakLokasyonId, t.urunKodu, t.transferId,
         'Gönderdiğiniz ' + t.transferId + ' ' + saat + ' saattir ' + t.hedefLokasyonId + ' tarafından teslim alınmadı.');
     }
+  });
+  const ayirmaSaat = ayar_('AYIRMA_SURE_SAAT');
+  tumKayitlar_(SAYFA.AYIRMA).forEach(function (t) {
+    if (!ayirmaGecikti_(t)) return;
+    uyariOlustur_(UYARI_TURU.AYIRMA_GECIKME, 'ORTA', t.kaynakLokasyonId, t.urunKodu, t.talepId,
+      t.urunKodu + ' için ' + (t.durum === TALEP_DURUM.AYRILDI ? 'ayrılan ürün ' + ayirmaSaat + ' saattir teslim alınmadı. Müşteriyi arayın ya da stoğa geri alın.' : 'ayırma talebi ' + ayirmaSaat + ' saattir yanıt bekliyor.'));
   });
 }
 
@@ -1482,6 +1661,7 @@ function ornekVeriyiSifirla() {
     const s = sayfa_(ad);
     if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, BASLIK[ad].length).clearContent();
   });
+  SEYREK_SAYFA_.forEach(onbellekSil_); BELLEK_ = {};
   denetim_('EDITOR', 'ORNEK_VERI_SIFIRLAMA', 'BASARILI', '');
   kurulum();
 }
@@ -1534,6 +1714,7 @@ function topluYaz_(ad, nesneler) {
   const b = BASLIK[ad];
   const satirlar = nesneler.map(function (o) { return b.map(function (k) { return o[k] === undefined ? '' : o[k]; }); });
   const s = sayfa_(ad);
+  onbellekSil_(ad);
   s.getRange(s.getLastRow() + 1, 1, satirlar.length, b.length).setValues(satirlar);
 }
 

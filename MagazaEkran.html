@@ -1,0 +1,221 @@
+<style>
+  #talepBtn .rozet { margin-left: 6px; }
+  .sube-durum { margin: 0 0 24px; }
+  .sube-durum h3 { margin-top: 22px; }
+  .sube-yok { font-weight: 700; margin: 0 0 4px; }
+  .sube-satir { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid var(--cizgi); }
+  .sube-satir p { margin: 2px 0 0; }
+  .sube-satir button { flex: none; width: auto; margin: 0; }
+  .benzerler { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  .benzerler button { display: block; text-align: left; padding: 0; background: none; border: 0; color: inherit; font-weight: 400; min-width: 0; }
+  .benzerler button:hover:not(:disabled) { background: none; color: inherit; text-decoration: underline; }
+  .benzerler .foto { width: 100%; height: auto; aspect-ratio: 3 / 4; border-radius: 0; margin: 0 0 8px; }
+  .benzerler strong { display: block; line-height: 1.25; }
+  .talep { padding: 18px 0; border-bottom: 1px solid var(--cizgi); }
+  .talep:last-child { border-bottom: 0; }
+  .talep-ust { display: flex; gap: 14px; }
+  .talep-ust .foto { flex: none; }
+  .talep-ust p { margin: 3px 0; }
+  .talep-dugme { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .talep-dugme button { flex: 1 1 140px; width: auto; margin: 0; }
+  .talep a { color: inherit; white-space: nowrap; }
+  .oneri-yol { font-weight: 700; margin: 4px 0 !important; }
+</style>
+<script>
+/* MagazaEkran.html — Bana Ayır, şubede yoksa ne önerilir, nerede var, transfer önerileri. Senaryolar.html'den sonra yüklenir.
+   Bütün kurallar sunucudadır (Magaza.gs). */
+(() => {
+  'use strict';
+  TUR_ADI.AYIRMA = 'Müşteriye ayrıldı'; TUR_ADI.AYIRMA_TESLIM = 'Ayrılan ürün teslim edildi'; TUR_ADI.AYIRMA_IPTAL = 'Ayırma iptal, stoğa döndü';
+  const dugme = (yazi, cagri, sinif) => '<button type="button" class="' + (sinif || 'ikincil') + '" onclick="' + cagri + '">' + yazi + '</button>';
+  const urunAdi = (u) => u ? '<strong>' + esc(u.urunAdi) + '</strong><p>' + esc(u.renk) + ', ' + esc(bedenEt(u.beden)) + ' <span class="soluk">' + esc(u.urunKodu) + '</span></p>' : '';
+  const talepGorur = () => !!S.veri && rolde('ADMIN', 'BOLGE', 'MUDUR', 'PERSONEL', 'DEPO');
+  const talepAcar = () => rolde('ADMIN', 'BOLGE', 'MUDUR', 'PERSONEL');
+  const mesafe = (d) => [d.km ? 'Yaklaşık ' + d.km + ' km' : '', d.km ? d.sure.toLocaleLowerCase('tr-TR') : d.sure].filter(Boolean).join(', ');
+
+  /* ===== Yoğunlukta ve kısa bağlantı kopmasında kendiliğinden yeniden dener ===== */
+  const YAZAN = /^(stok(Giris|Cikis)|transfer(Baslat|TeslimAl|Reddet|Iptal)|sayim(Gir|Onayla)|islemGeriAl|talep(Olustur|Onayla|Reddet|Teslim|Iptal)|personelEkle|kodVer|kullaniciDurum|uyariKapat|sorunBildir)$/;
+  const eskiApi = window.api, bekle = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.api = async function (islem, payload) {
+    for (let i = 0; ; i++) {
+      try { return await eskiApi(islem, payload); } catch (e) {
+        const yogun = e.code === 'SISTEM_MESGUL' && i < 3, okuma = e.code === 'BAGLANTI' && !YAZAN.test(islem) && i < 1;
+        if (!yogun && !okuma) throw e;
+        if (yogun && YAZAN.test(islem)) bildir('Sistem yoğun, sıranız bekleniyor…');
+        await bekle(1000 + Math.random() * 2000);
+      }
+    }
+  };
+
+  /* ===== Üstteki bekleyen talep sayısı ===== */
+  let sonBakis = 0;
+  function rozetYaz(n) {
+    $('#talepBtn').classList.toggle('gizli', !n); $('#rzTalep').textContent = n || '';
+    const r = $('#rzTalepAna'); if (r) r.textContent = n || '';
+  }
+  async function rozetYenile(zorla) {
+    if (!S.token || !talepGorur() || document.hidden || (!zorla && Date.now() - sonBakis < 90000)) return;
+    sonBakis = Date.now();
+    try { rozetYaz((await api('talepListesi', { yalnizSayi: true })).bekleyen); } catch (e) { /* bilgi amaçlı */ }
+  }
+  let sonDokunus = Date.now();
+  ['pointerdown', 'keydown'].forEach((o) => document.addEventListener(o, () => { sonDokunus = Date.now(); }, true));
+  setInterval(() => { if (Date.now() - sonDokunus < 600000) rozetYenile(); }, 120000);
+
+  /* ===== Ürün sayfası: şubemde var mı, benzeri var mı, en yakın nerede ===== */
+  let durum = null;
+  window.subeDurumuYukle = async function (kod, lok) {
+    const kutu = $('#subeDurum'); if (!kutu) return;
+    try {
+      const d = await api('urunDurumu', { urunKodu: kod, lokasyonId: lok || S.subem });
+      if ($('#subeDurum') !== kutu) return;
+      durum = d; S.subem = d.lokasyonId; d.benzerler.forEach((u) => { S.urunler[u.urunKodu] = u; });
+      const benim = S.veri.lokasyonlar.filter((l) => l.yetkili), tur = (S.urunler[kod] || {}).kategori;
+      let h = benim.length > 1 ? '<div class="alan"><label for="subem">Şube</label><select id="subem" onchange="subeDurumuYukle(\'' + esc(kod) + '\', this.value)">' +
+        benim.map((l) => '<option value="' + esc(l.lokasyonId) + '"' + (l.lokasyonId === d.lokasyonId ? ' selected' : '') + '>' + esc(l.ad) + '</option>').join('') + '</select></div>' : '';
+      if (d.miktar > 0) h += '<p class="sube-yok">' + esc(d.lokasyonAdi) + ' şubesinde ' + d.miktar + ' adet var.</p>';
+      else {
+        h += '<div class="uyari-kutu"><b>' + esc(d.lokasyonAdi) + ' şubesinde bu ürün kalmadı.</b></div><h3>Bunun yerine şubenizde var</h3>';
+        h += d.benzerler.length ? '<div class="benzerler">' + d.benzerler.map((u) => '<button type="button" onclick="git(\'urun\', \'' + esc(u.urunKodu) + '\')">' + gorsel(u) +
+          '<strong>' + esc(u.urunAdi) + '</strong><span class="soluk">' + esc(u.renk) + ', ' + esc(bedenEt(u.beden)) + '<br>' + u.subemde + ' adet</span></button>').join('') + '</div>'
+          : '<p>Aynı kategoride ve bedende başka ürün yok. Aşağıdaki şubelere bakın.</p>';
+      }
+      h += '<h3>' + (d.miktar > 0 ? 'Diğer şubeler' : 'En yakın nerede var?') + '</h3>';
+      h += d.digerleri.length ? satirlar(d, d.miktar > 0 ? 2 : 4) : '<p>Başka hiçbir şubede satılabilir stok yok.</p>';
+      kutu.innerHTML = h;
+    } catch (e) { if (e.code === 'OTURUM_YOK') hataGoster(e); else kutu.innerHTML = ''; }
+  };
+  function satirlar(d, n) {
+    let ilk = d.digerleri.slice(0, n); const depo = d.digerleri.filter((x) => x.merkezDepo)[0], kalan = d.digerleri.length;
+    if (depo && ilk.indexOf(depo) < 0) ilk = ilk.concat(depo);
+    const yakin = ilk.filter((x) => !x.merkezDepo)[0];
+    return ilk.map((x) => '<div class="sube-satir"><div><strong>' + (x === yakin && x.km ? 'En yakın şube: ' : '') + esc(x.ad) + '</strong> <span class="soluk">' + x.miktar + ' adet</span><p>' +
+      (x.merkezDepo ? 'Merkez depodan transfer: ' + esc(x.sure) + (x.km ? ' (yaklaşık ' + x.km + ' km)' : '') : esc(mesafe(x) || 'Mesafe tanımlı değil')) + '</p></div>' +
+      (!x.merkezDepo && d.magaza && d.aktif && talepAcar() ? dugme('Bana Ayır', 'banaAyir(\'' + esc(d.urunKodu) + '\', \'' + esc(x.lokasyonId) + '\')', d.miktar > 0 ? 'ikincil' : 'birincil') : '') + '</div>').join('') +
+      '<p class="soluk">Süreler ve mesafeler tahminidir.' + (kalan > ilk.length ? ' Diğer ' + (kalan - ilk.length) + ' şube aşağıdaki Konumlar tablosunda.' : '') + '</p>';
+  }
+  const eskiUrun = window.urunDetayEkrani;
+  window.urunDetayEkrani = async function (kod) {
+    await eskiUrun(kod);
+    const kart = $('#app .urun-kart'); if (S.ekran !== 'urun' || S.arg !== kod || !kart || $('#subeDurum')) return;
+    kart.insertAdjacentHTML('afterend', '<div id="subeDurum" class="sube-durum"><p class="soluk">Şubeler kontrol ediliyor…</p></div>');
+    window.subeDurumuYukle(kod);
+  };
+
+  /* ===== Talep gönderme ===== */
+  let talepId = '';
+  window.banaAyir = function (kod, kaynak) {
+    talepId = uuid();
+    modalAc('<h3>Müşteri için ayırt</h3><p>Talep <b>' + esc(lokAd(kaynak)) + '</b> şubesine gider. Onaylarlarsa 1 adet müşteri adına ayrılır, müşteri ürünü oradan teslim alır.</p>' +
+      '<form onsubmit="event.preventDefault(); banaAyirGonder(\'' + esc(kod) + '\', \'' + esc(kaynak) + '\')">' +
+      '<div class="alan"><label for="mAd">Müşterinin adı soyadı</label><input id="mAd" maxlength="60" autocomplete="off" required></div>' +
+      '<div class="alan"><label for="mTel">Telefon</label><input id="mTel" type="tel" inputmode="tel" maxlength="20" placeholder="05XX XXX XX XX" autocomplete="off" required></div>' +
+      '<div id="modalSonuc"></div><div class="satir">' + dugme('Vazgeç', 'modalKapat()') + '<button class="birincil" id="mGonder" type="submit">Talebi Gönder</button></div></form>');
+    $('#mAd').focus();
+  };
+  window.banaAyirGonder = async function (kod, kaynak) {
+    try {
+      const r = await window.islemGonder('talepOlustur', { urunKodu: kod, kaynakLokasyonId: kaynak, isteyenLokasyonId: durum.lokasyonId, musteriAd: $('#mAd').value, musteriTel: $('#mTel').value, istekId: talepId }, $('#mGonder'));
+      modalAc('<div class="basari">' + esc(r.mesaj) + '</div><div class="satir">' + dugme('Kapat', 'modalKapat()') + dugme('Talepleri gör', 'modalKapat(); git(\'talepler\')', 'birincil') + '</div>');
+    } catch (e) {
+      if (e.code === 'OTURUM_YOK') { modalKapat(); return hataGoster(e); }
+      $('#modalSonuc').innerHTML = window.hataHTML(e);
+    }
+  };
+
+  /* ===== Talepler ekranı ===== */
+  const DURUM = { BEKLIYOR: 'Onay bekliyor', AYRILDI: 'Ayrıldı, müşteri bekleniyor', REDDEDILDI: 'Reddedildi', TESLIM_EDILDI: 'Teslim edildi', IPTAL: 'İptal edildi' };
+  function talepKarti(t) {
+    const cagri = (f) => f + '(\'' + esc(t.talepId) + '\', this)'; let b = '';
+    if (t.gelen && t.durum === 'BEKLIYOR') b = dugme('Talebi Onayla', cagri('talepOnayla'), 'birincil') + dugme('Reddet', cagri('talepReddet'));
+    else if (t.gelen && t.durum === 'AYRILDI') b = (rolde('DEPO') ? '' : dugme('Teslim Edildi', cagri('talepTeslim'), 'birincil')) + dugme('İptal / Stoğa Geri Al', cagri('talepIptal'));
+    else if (t.durum === 'BEKLIYOR' || t.durum === 'AYRILDI') b = dugme('Müşteri vazgeçti, iptal et', cagri('talepIptal'));
+    const u = S.urunler[t.urunKodu];
+    return '<div class="talep"><div class="talep-ust">' + (u ? gorsel(u, 'kart-foto') : '') + '<div>' + urunAdi(u) +
+      '<p><b>' + esc(t.musteriAd) + '</b> ' + (String(t.musteriTel).indexOf('*') >= 0 ? esc(t.musteriTel) : '<a href="tel:' + esc(String(t.musteriTel).replace(/\s/g, '')) + '">' + esc(t.musteriTel) + '</a>') + '</p>' +
+      '<p class="soluk">' + (t.gelen ? esc(lokAd(t.isteyen)) + ' istedi' : esc(lokAd(t.kaynak)) + ' şubesinden istendi') + (t.isteyenKisi ? ' (' + esc(t.isteyenKisi) + ')' : '') + ', ' + tarih(t.tarih) + '</p>' +
+      (t.gelen && S.veri.lokasyonlar.filter((l) => l.yetkili).length > 1 ? '<p class="soluk">Ürün ' + esc(lokAd(t.kaynak)) + ' şubesinde</p>' : '') +
+      (t.gecikti ? '<p class="eksi"><b>' + (t.durum === 'AYRILDI' ? 'Uzun süredir teslim alınmadı' : 'Uzun süredir yanıt bekliyor') + '</b></p>' : '') +
+      (t.gelen && t.durum === 'BEKLIYOR' ? '' : '<p>' + DURUM[t.durum] + (t.not ? ': ' + esc(t.not) : '') + '</p>') + '</div></div>' + (b ? '<div class="talep-dugme">' + b + '</div>' : '') + '</div>';
+  }
+  const grup = (baslik, l, bos) => '<h3>' + baslik + (l.length ? ' (' + l.length + ')' : '') + '</h3>' + (l.length ? '<div class="kart">' + l.map(talepKarti).join('') + '</div>' : '<p class="soluk">' + bos + '</p>');
+  window.talepEkrani = async function () {
+    if (!$('#talepKutu')) $('#app').innerHTML = '<h2>Ayırma Talepleri</h2><div id="talepSonuc"></div><div id="talepKutu"><p class="soluk">Yükleniyor…</p></div>';
+    try {
+      const r = await api('talepListesi', {}); if (!$('#talepKutu')) return;
+      r.urunler.forEach((u) => { S.urunler[u.urunKodu] = u; }); rozetYaz(r.bekleyen); sonBakis = Date.now();
+      const sec = (f) => r.talepler.filter(f), acik = (t) => t.durum === 'BEKLIYOR' || t.durum === 'AYRILDI', biten = sec((t) => !acik(t));
+      $('#talepKutu').innerHTML = grup('Bekleyen Talepler', sec((t) => t.gelen && t.durum === 'BEKLIYOR'), 'Onayınızı bekleyen talep yok.') +
+        grup('Ayrılmış Ürünler', sec((t) => t.gelen && t.durum === 'AYRILDI'), 'Şubenizde müşteriye ayrılmış ürün yok.') +
+        (rolde('ADMIN') ? '' : grup('Bizim gönderdiklerimiz', sec((t) => !t.gelen && acik(t)), 'Açık talebiniz yok. Ürün sayfasındaki "Bana Ayır" ile gönderebilirsiniz.')) +
+        (biten.length ? '<details class="kategori"><summary><b>Sonuçlananlar</b> <span class="soluk">son ' + biten.length + '</span></summary><div class="kart">' + biten.map(talepKarti).join('') + '</div></details>' : '');
+    } catch (e) { hataGoster(e, $('#talepKutu')); }
+  };
+  async function talepIslem(islem, id, ek, btn) {
+    const kutu = $('#talepSonuc');
+    try {
+      const r = await window.islemGonder(islem, Object.assign({ talepId: id, istekId: islem + '-' + id }, ek), btn);
+      kutu.innerHTML = '<div class="basari">' + esc(r.mesaj) + '</div>' + (r.kritikUyari ? '<div class="uyari-kutu">' + esc(r.kritikUyari) + '</div>' : '');
+    } catch (e) {
+      if (e.code === 'OTURUM_YOK') return hataGoster(e);
+      kutu.innerHTML = window.hataHTML(e);
+    }
+    window.scrollTo(0, 0); await window.talepEkrani();
+  }
+  window.talepOnayla = (id, btn) => talepIslem('talepOnayla', id, {}, btn);
+  window.talepReddet = function (id) {
+    $('#fisBildirim').classList.add('gizli');
+    modalAc('<h3>Talebi reddet</h3><p>Nedenini seçin, isteyen şube görür.</p><div class="talep-dugme">' +
+      ['Stok yetersiz', 'Ürün hasarlı', 'Ürün rafta bulunamadı'].map((n) => dugme(n, 'talepRedGonder(\'' + esc(id) + '\', \'' + n + '\')')).join('') + dugme('Vazgeç', 'modalKapat()') + '</div>');
+  };
+  window.talepRedGonder = function (id, neden) { modalKapat(); talepIslem('talepReddet', id, { neden }); };
+  window.talepTeslim = async function (id, btn) { if (await sor('Teslim edildi mi?', 'Ürün ayrılmış stoktan düşer ve talep kapanır. Müşterinin adını ve telefonunu kontrol ettiyseniz devam edin.')) talepIslem('talepTeslim', id, {}, btn); };
+  window.talepIptal = async function (id, btn) { if (await sor('Talebi iptal et', 'Talep kapanır. Ürün ayrılmışsa satılabilir stoğa geri döner.')) talepIslem('talepIptal', id, {}, btn); };
+
+  /* ===== Transfer önerileri ===== */
+  let oneriler = [];
+  window.oneriEkrani = async function () {
+    $('#app').innerHTML = '<h2>Transfer Önerileri</h2><p>Azalan ya da biten ürünler için, stoku fazla olan şubelerden önerilir.</p><div id="oneriKutu"><p class="soluk">Stoklar karşılaştırılıyor…</p></div>';
+    try {
+      const r = await api('transferOnerileri', {}); if (!$('#oneriKutu')) return;
+      oneriler = r.oneriler; r.urunler.forEach((u) => { S.urunler[u.urunKodu] = u; });
+      $('#oneriKutu').innerHTML = oneriler.length ? '<div class="kart">' + oneriler.map((o, i) => {
+        const u = S.urunler[o.urunKodu];
+        return '<div class="talep"><div class="talep-ust">' + gorsel(u, 'kart-foto') + '<div>' + urunAdi(u) + '<p class="oneri-yol">' + (o.merkezDepo ? 'Merkez depodan ' : esc(o.kaynakAdi) + ' şubesinden ') + esc(o.hedefAdi) + ' şubesine ' + o.miktar + ' adet transfer öneriliyor</p>' +
+          '<p class="soluk">Stok: ' + esc(o.hedefAdi) + ' ' + (o.hedefStok === 0 ? 'tükendi' : o.hedefStok) + ', ' + esc(o.kaynakAdi) + ' ' + o.kaynakStok + '. ' + esc(mesafe(o)) + '</p></div></div>' +
+          (o.baslatabilir ? '<div class="talep-dugme">' + dugme('Transferi hazırla', 'oneriHazirla(' + i + ', this)') + '</div>' : '<p class="soluk">Bu transferi ' + esc(o.kaynakAdi) + ' başlatır.</p>') + '</div>';
+      }).join('') + '</div>' + (r.toplam > oneriler.length ? '<p class="soluk">En acil ' + oneriler.length + ' öneri gösteriliyor (toplam ' + r.toplam + ').</p>' : '') : '<p>Şu anda önerilecek transfer yok.</p>';
+    } catch (e) { hataGoster(e, $('#oneriKutu')); }
+  };
+  window.oneriHazirla = async function (i, btn) {
+    const o = oneriler[i]; btn.disabled = true;
+    try {
+      const r = await api('stokSorgula', { urunKodu: o.urunKodu });
+      const raf = r.satirlar.filter((s) => s.lokasyonId === o.kaynak && s.satilabilir).sort((a, b) => b.miktar - a.miktar)[0];
+      git('transfer');
+      $('#kaynakLok').value = o.kaynak; $('#kaynakLok').dispatchEvent(new Event('change'));
+      if (raf) $('#kaynakRaf').value = raf.rafId;
+      $('#hedefLok').value = o.hedef; $('#hedefLok').dispatchEvent(new Event('change'));
+      urunSec(o.urunKodu); $('#miktar').value = raf ? Math.min(o.miktar, raf.miktar) : o.miktar;
+      $('#urunQ').scrollIntoView({ block: 'center' }); bildir('Form dolduruldu. Kontrol edip devam edin.');
+    } catch (e) { btn.disabled = false; hataGoster(e); }
+  };
+
+  /* ===== Yönlendirme ve ana ekran ===== */
+  const EKRAN = { talepler: 'talepEkrani', oneriler: 'oneriEkrani' }, eskiGit = window.git;
+  window.git = function (ekran, arg) {
+    if (!EKRAN[ekran] || !S.token || !S.veri) { const r = eskiGit(ekran, arg); if (S.token && S.veri) rozetYenile(); return r; }
+    S.ekran = ekran; S.arg = null; $('#geriBtn').style.visibility = 'visible'; $('#app').innerHTML = ''; window[EKRAN[ekran]](); window.scrollTo(0, 0);
+  };
+  const eskiAna = window.anaEkran;
+  window.anaEkran = function () {
+    eskiAna(); if (!talepGorur()) { rozetYaz(0); return; }
+    const i = $('#app .izgara'); if (!i) return;
+    const tr = i.querySelector('[onclick*="transfer"]'), h = '<button class="kutucuk" onclick="git(\'talepler\')"><span></span>Ayırma Talepleri<i class="rozet" id="rzTalepAna"></i></button><button class="kutucuk" onclick="git(\'oneriler\')"><span></span>Transfer Önerileri</button>';
+    if (tr) tr.insertAdjacentHTML('afterend', h); else i.insertAdjacentHTML('beforeend', h);
+    rozetYenile(true);
+  };
+  const eskiKapat = window.oturumuKapat;
+  window.oturumuKapat = function (m) { rozetYaz(0); S.subem = null; sonBakis = 0; return eskiKapat(m); };
+})();
+</script>

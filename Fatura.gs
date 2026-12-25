@@ -1,22 +1,19 @@
 /**
  * Fatura.gs — Fatura / İşlem Fişi modülü.
- * Stok işlemi yine api() ile yapılır (yetki, stok kontrolü, tekrar koruması aynen). İşlem başarılı olduktan SONRA
- * Hareketler satırına FAT-YYYYMMDD-XXXX kodu yazılır. Kod yazımı hata verse bile stok işlemi etkilenmez;
- * eksik kalan kod bir sonraki işlemde tamamlanır. Sütun: Hareketler → faturaKodu (Kod.gs / BASLIK içinde de tanımlı).
+ * Her stok işlemine FAT-YYYYMMDD-XXXX kodu verilir. Kod, hareketle AYNI anda (aynı kilit ve aynı toplu yazma içinde) kaydedilir.
+ * Bir işlemin birden çok hareketi (raf transferi gibi) aynı kodu taşır. Sütun: Hareketler → faturaKodu.
  */
-const FAT_ISLEMLER = ['stokGiris', 'stokCikis', 'transferBaslat', 'transferTeslimAl', 'transferReddet', 'sayimGir', 'sayimOnayla'];
 
-/** İstemciden çağrılır: işlemi yapar, fiş kodunu yanıta ekler. */
-function faturaApi(islem, token, payload) {
-  const sonuc = api(islem, token, payload);
-  if (!sonuc.ok || FAT_ISLEMLER.indexOf(islem) < 0) return sonuc;
-  try {
-    const istekId = String((payload || {}).istekId || '');
-    const satir = faturaKodVer_().filter(function (h) { return istekId && h.istekId === istekId && h.faturaKodu; }).pop();
-    if (satir && sonuc.data) sonuc.data.faturaKodu = satir.faturaKodu;
-  } catch (e) { console.error('Fatura kodu yazılamadı (stok işlemi kaydedildi)', e); }
-  return sonuc;
+/** Kilit içindeki işlemin fiş kodu; ilk çağrıda günün sıradaki numarası verilir. */
+function fisKodu_() {
+  if (BIRIM_.fis) return BIRIM_.fis;
+  const on = 'FAT-' + Utilities.formatDate(new Date(), SAAT_DILIMI, 'yyyyMMdd') + '-';
+  const maks = sonHareketler_(300).reduce(function (m, h) { return String(h.faturaKodu).indexOf(on) === 0 ? Math.max(m, Number(String(h.faturaKodu).slice(on.length))) : m; }, 0);
+  return (BIRIM_.fis = on + String(maks + 1).padStart(4, '0'));
 }
+
+/** İstemciden çağrılır. Fiş kodu yanıtın içinde gelir (data.faturaKodu). */
+function faturaApi(islem, token, payload) { return api(islem, token, payload); }
 
 /** İstemciden çağrılır: fişleri listeler. Satırlar hareketGecmisi'nden gelir → rol/lokasyon yetkisi aynen geçerlidir. */
 function faturaListesi(token, filtre) {
@@ -43,7 +40,7 @@ function faturaListesi(token, filtre) {
     if (!fisler[kod]) { fisler[kod] = { kod: kod, tarih: h.tarih, satirlar: [] }; sira.push(kod); }
     fisler[kod].satirlar.push({ tur: h.tur, urunKodu: h.urunKodu, miktar: h.miktar, onceki: h.oncekiMiktar, sonraki: h.sonrakiMiktar,
       lokasyonId: h.lokasyonId, rafKodu: h.rafKodu, kullanici: h.kullanici, referans: h.referans,
-      transfer: t ? { id: t.transferId, kaynak: t.kaynakLokasyonId, hedef: t.hedefLokasyonId } : null });
+      transfer: t ? { id: t.transferId, kaynak: t.kaynakLokasyonId, hedef: t.hedefLokasyonId, durum: t.durum } : null });
   });
   return guvenliYanit_({ ok: true, data: sira.map(function (k) { return fisler[k]; }) });
 }

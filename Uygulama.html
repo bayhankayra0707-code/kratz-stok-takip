@@ -38,8 +38,8 @@ function sunucu(fn, ...args) {
     let bitti = false;
     const z = setTimeout(() => {
       if (bitti) return; bitti = true;
-      reject({ code: 'ZAMAN_ASIMI', message: 'Sunucu 30 sn içinde yanıt vermedi. İşlem kaydedilmiş olabilir: ana ekrandaki "Tekrar gönder" güvenlidir, çift kayıt oluşmaz.' });
-    }, 30000);
+      reject({ code: 'ZAMAN_ASIMI', message: 'Sunucu 45 sn içinde yanıt vermedi. İşlem kaydedilmiş olabilir: ana ekrandaki "Tekrar gönder" güvenlidir, çift kayıt oluşmaz.' });
+    }, 45000);
     google.script.run
       .withSuccessHandler((r) => { if (bitti) return; bitti = true; clearTimeout(z); resolve(r); })
       .withFailureHandler(() => { if (bitti) return; bitti = true; clearTimeout(z); reject({ code: 'BAGLANTI', message: 'Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin; işlem tekrar gönderilirse çift kayıt oluşmaz.' }); })
@@ -147,7 +147,7 @@ function kodluSifreEkrani(tur) {
       <div class="marka"><div class="marka-logo">K</div><div><div class="marka-ad" style="font-size:1.3rem">KRATZ</div><span class="marka-alt">${yeni ? 'Hesabımı oluştur' : 'Şifremi unuttum'}</span></div></div>
       <div class="uyari-kutu" style="color:var(--metin)">${yeni
         ? 'İşe girişte şirketten size <b>kullanıcı adı (personel no, ör. kr26001)</b> ve <b>aktivasyon kodu</b> verilir. Bu ikisiyle kendi şifrenizi belirleyin. Kodunuz yoksa ya da süresi dolduysa mağaza müdürünüze başvurun.'
-        : 'Mağaza müdürünüzden <b>şifre sıfırlama kodu</b> isteyin (Personel Yönetimi → Şifre sıfırlama kodu). Kod 24 saat geçerlidir. Kilitlenen hesaplar da bu yolla açılır.'}</div>
+        : 'Mağaza müdürünüzden <b>şifre sıfırlama kodu</b> isteyin (Personel Yönetimi → Şifre sıfırlama kodu). Kod 24 saat geçerlidir. Hatalı deneme yüzünden duran girişler de bu yolla açılır.'}</div>
       <form onsubmit="event.preventDefault(); kodluSifreGonder('${tur}', this)">
         <div class="alan"><label for="kkAdi">Kullanıcı adı (personel no)</label><input id="kkAdi" autocomplete="username" autocapitalize="none" required placeholder="kr26001"></div>
         <div class="alan"><label for="kkKod">${yeni ? 'Aktivasyon kodu' : 'Şifre sıfırlama kodu'}</label><input id="kkKod" autocomplete="one-time-code" autocapitalize="characters" required placeholder="XXXX-XXXX"></div>
@@ -285,7 +285,9 @@ async function urunBul(hedefDetay) {
     [...r.urunler, ...r.benzerler].forEach((u) => { S.urunler[u.urunKodu] = u; });
     const satir = (u) => `<button type="button" class="liste-oge urun-satir" onclick="${hedefDetay ? `git('urun','${esc(u.urunKodu)}')` : `urunSec('${esc(u.urunKodu)}')`}">
         ${gorsel(u, 'kucuk-foto')}<span><strong>${esc(u.urunAdi)}</strong> ${u.aktif ? '' : '<span class="rozet">PASİF</span>'}<br><span class="soluk">${esc(u.renk)} · ${esc(bedenEt(u.beden))} · ${esc(u.urunKodu)}</span></span></button>`;
-    if (!r.urunler.length) {
+    if (!r.urunler.length && r.duzeltme) {
+      kutu.innerHTML = `<div class="uyari-kutu">“${esc(q)}” bulunamadı. Şunu mu demek istediniz: <button type="button" class="duzelt" onclick="$('#urunQ').value=this.textContent; urunBul(${hedefDetay ? 'true' : ''})">${esc(r.duzeltme)}</button></div>` + r.benzerler.map(satir).join('');
+    } else if (!r.urunler.length) {
       kutu.innerHTML = `<div class="hata">“${esc(q)}” ile eşleşen ürün bulunamadı. Kodu kontrol edin.${r.benzerler.length ? ' Bunlardan biri mi?' : ''}</div>` + r.benzerler.map(satir).join('');
     } else if (r.urunler.length === 1 && !hedefDetay) {
       urunSec(r.urunler[0].urunKodu);
@@ -321,8 +323,8 @@ function lokSecenek(sadeceYetkili, filtre) {
   return S.veri.lokasyonlar.filter((l) => (!sadeceYetkili || l.yetkili) && (!filtre || filtre(l)))
     .map((l) => `<option value="${esc(l.lokasyonId)}">${esc(l.lokasyonId)} — ${esc(l.ad)}</option>`).join('');
 }
-function rafSecenek(lokId) {
-  return S.veri.raflar.filter((r) => r.lokasyonId === lokId).map((r) => `<option value="${esc(r.rafId)}">${esc(r.rafKodu)} (${esc(r.tur)})</option>`).join('');
+function rafSecenek(lokId, yalnizIade) {
+  return S.veri.raflar.filter((r) => r.lokasyonId === lokId && (yalnizIade !== true || r.tur === 'IADE')).map((r) => `<option value="${esc(r.rafId)}">${esc(r.rafKodu)} (${esc(r.tur)})</option>`).join('');
 }
 
 // ------------------------------------------------------------------ Giriş / Çıkış / Sayım formu
@@ -341,16 +343,16 @@ function formEkrani(tip) {
   const turler = f.turler();
   $('#app').innerHTML = `<h2>${f.baslik}</h2><div class="kart"><form id="islemForm" onsubmit="event.preventDefault(); formOnay('${tip}')">
     ${urunSeciciHTML()}
-    ${turler.length ? `<div class="alan"><label for="tur">İşlem türü</label><select id="tur">${turler.map((t) => `<option value="${t[0]}">${t[1]}</option>`).join('')}</select></div>` : ''}
+    ${turler.length ? `<div class="alan"><label for="tur">İşlem türü</label><select id="tur" onchange="turDegisti()">${turler.map((t) => `<option value="${t[0]}">${t[1]}</option>`).join('')}</select></div>` : ''}
     <div class="satir">
-      <div class="alan"><label for="lokasyon">Lokasyon</label><select id="lokasyon" onchange="$('#raf').innerHTML=rafSecenek(this.value); rafStokGoster()">${lokSecenek(true)}</select></div>
+      <div class="alan"><label for="lokasyon">Lokasyon</label><select id="lokasyon" onchange="$('#raf').innerHTML=rafSecenek(this.value); turUyarla(); rafStokGoster()">${lokSecenek(true)}</select></div>
       <div class="alan"><label for="raf">Raf</label><select id="raf"></select></div>
     </div>
     <div class="satir">
       <div class="alan"><label for="miktar">${tip === 'sayim' ? 'Sayılan miktar (adet)' : 'Miktar'}</label><input id="miktar" type="number" inputmode="numeric" min="${tip === 'sayim' ? 0 : 1}" step="1" required></div>
       ${f.birim ? `<div class="alan"><label for="birim">Birim</label><select id="birim"><option value="ADET">Adet</option><option value="KOLI">Koli</option></select></div>` : ''}
     </div>
-    ${tip !== 'sayim' ? `<div class="alan"><label for="referans">İrsaliye / sipariş / fiş no</label><input id="referans" placeholder="örn. SIP-2026-001234"></div>` : ''}
+    ${tip !== 'sayim' ? `<div class="alan"><label for="referans" id="referansAd">İrsaliye / sipariş / fiş no</label><input id="referans" placeholder="örn. SIP-2026-001234"></div>` : ''}
     ${tip === 'giris' ? `<div class="alan"><label><input type="checkbox" id="hasarli">Ürün hasarlı (yalnızca İADE rafına alınır)</label></div>` : ''}
     ${yoneticiMi() && tip !== 'sayim' ? `<div class="alan"><label><input type="checkbox" id="buyukMiktar">Tek işlem sınırını (${S.veri.ayar.maksTekIslem} adet) aşmayı onaylıyorum</label></div>` : ''}
     <div class="alan"><label for="aciklama">Açıklama</label><textarea id="aciklama" rows="2"></textarea></div>
@@ -362,6 +364,21 @@ function formEkrani(tip) {
     const mrk = S.veri.lokasyonlar.find((l) => l.tur === 'MERKEZ_DEPO' && l.yetkili); if (mrk) lok.value = mrk.lokasyonId;
   }
   $('#raf').innerHTML = rafSecenek(lok.value);
+  turUyarla();
+}
+/** Merkez depoda mağaza satışı, mağazada online çıkış yapılmaz: şubeye uygun tür kendiliğinden seçilir. */
+function turUyarla() {
+  const t = $('#tur'), l = S.veri.lokasyonlar.find((x) => x.lokasyonId === $('#lokasyon').value);
+  if (t && l && S.ekran === 'cikis') {
+    if (l.tur === 'MERKEZ_DEPO' && t.value === 'SATIS_CIKIS') t.value = 'ONLINE_CIKIS';
+    else if (l.tur !== 'MERKEZ_DEPO' && t.value === 'ONLINE_CIKIS' && !rolde('ONLINE')) t.value = 'SATIS_CIKIS';
+  }
+  turDegisti();
+}
+/** Hangi işlemde hangi belgenin istendiğini alanın adında gösterir. */
+function turDegisti() {
+  const ad = $('#referansAd'), t = $('#tur'); if (!ad || !t) return;
+  ad.textContent = { GIRIS: 'İrsaliye no (zorunlu)', IADE_GIRIS: 'Satış fişi (FAT-…) ya da sipariş no (zorunlu)', ONLINE_CIKIS: 'Sipariş no (zorunlu)', SATIS_CIKIS: 'Fiş no (10 adedin üzerinde zorunlu)', FIRE_CIKIS: 'Tutanak no' }[t.value] || 'Belge no';
 }
 
 function formVerisi(tip) {
@@ -420,9 +437,9 @@ async function urunDetayEkrani(kod) {
     $('#app').innerHTML = `<div class="urun-vitrin">${gorsel(u, 'vitrin-foto')}<div class="vitrin-yazi"><h2>${esc(u.urunAdi)}</h2></div></div>
       <div class="urun-kart"><span class="soluk">${esc(u.kategori)}${u.altKategori ? ' › ' + esc(u.altKategori) : ''} · ${esc(u.urunKodu)} · Barkod ${esc(u.barkod)}</span><br>
         <span class="varyant">${esc(u.renk)}</span><span class="varyant">${esc(bedenEt(u.beden))}</span>${u.aktif ? '' : ' <span class="rozet">PASİF</span>'}
-        <p>Toplam: <b>${r.toplam}</b> adet · Satılabilir: <b>${r.satilabilirToplam}</b> · Kritik seviye (mağaza): ${u.kritikSeviye}</p></div>
+        <p>Toplam: <b>${r.toplam}</b> adet · Satılabilir: <b>${r.satilabilirToplam}</b>${r.ayrilmisToplam ? ` · Ayrılmış: <b>${r.ayrilmisToplam}</b>` : ''} · Kritik seviye (mağaza): ${u.kritikSeviye}</p></div>
       <h3>Konumlar</h3><div class="kart tablo-kap"><table><tr><th>Lokasyon</th><th>Raf</th><th class="sayi">Adet</th></tr>
-        ${r.satirlar.map((s) => `<tr class="${s.benim ? 'benim' : ''}"><td>${esc(s.lokasyonAdi)}</td><td>${esc(s.rafKodu)}${s.satilabilir ? '' : ' <span class="soluk">(iade)</span>'}</td><td class="sayi">${s.miktar}</td></tr>`).join('') || '<tr><td colspan="3">Hiçbir lokasyonda stok yok.</td></tr>'}
+        ${r.satirlar.map((s) => `<tr class="${s.benim ? 'benim' : ''}"><td>${esc(s.lokasyonAdi)}</td><td>${esc(s.rafKodu)}${s.satilabilir ? '' : ` <span class="soluk">(${s.rafTuru === 'AYRILMIS' ? 'müşteriye ayrıldı' : 'iade'})</span>`}</td><td class="sayi">${s.miktar}</td></tr>`).join('') || '<tr><td colspan="3">Hiçbir lokasyonda stok yok.</td></tr>'}
       </table></div>
       ${r.yolda.length ? `<h3>Yoldaki transferler</h3><div class="kart">${r.yolda.map((t) => `${esc(t.kaynak)} → ${esc(t.hedef)}: <b>${t.miktar}</b> adet <span class="soluk">${esc(t.transferId)}</span>`).join('<br>')}</div>` : ''}
       <button class="ikincil" style="width:100%" onclick="git('gecmis', '${esc(u.urunKodu)}')">Hareket geçmişini gör</button>`;
@@ -467,7 +484,7 @@ function urunListesiCiz() {
   const f = L.urunler.filter((u) =>
     (!kat || u.kategori === kat) && (!tur || u.altKategori === tur) &&
     (durum === '' || (durum === 'aktif' && u.aktif) || (durum === 'pasif' && !u.aktif) || (durum === 'kritik' && kritikMi(u))) &&
-    (!q || [u.urunKodu, u.urunAdi, u.altKategori, u.renk, u.beden, u.kategori].join(' ').toLocaleUpperCase('tr-TR').indexOf(q) >= 0));
+    (!q || q.split(/\s+/).every((k) => [u.urunKodu, u.urunAdi, u.altKategori, u.renk, u.beden, u.kategori].join(' ').toLocaleUpperCase('tr-TR').indexOf(k) >= 0)));
 
   // kategori → model → çeşitler
   const agac = {};
@@ -560,11 +577,13 @@ async function transferListeYukle() {
     kutu.innerHTML = t.length ? t.map((x) => `<div class="liste-oge">
         <b>${esc(x.transferId)}</b> · ${esc(x.urunKodu)} · <b>${x.miktar}</b> adet<br>
         <span class="soluk">${esc(x.kaynak)} → ${esc(x.hedef)} · ${tarih(x.baslamaTarihi)} · ${x.gelen ? 'GELEN' : 'GİDEN'}</span>
+        ${x.gecikti ? `<div class="uyari-kutu">${x.bekleyenSaat} saattir teslim alınmadı. İki şubenin müdürüne uyarı gitti.</div>` : ''}
         ${x.gelen ? `<div class="satir" style="margin-top:8px">
-            <select id="tr-raf-${esc(x.transferId)}">${rafSecenek(x.hedef)}</select>
-            <input id="tr-mik-${esc(x.transferId)}" type="number" inputmode="numeric" value="${x.miktar}" min="0" max="${x.miktar}" style="max-width:90px" aria-label="Teslim alınan adet"></div>
+            <select id="tr-raf-${esc(x.transferId)}">${rafSecenek(x.hedef, x.iadeden)}</select>
+            <input id="tr-mik-${esc(x.transferId)}" type="number" inputmode="numeric" value="${x.miktar}" min="0" max="${x.miktar}" style="max-width:90px" aria-label="Teslim alınan adet"></div>${x.iadeden ? '<p class="soluk">İADE rafından gönderildi, yalnızca İADE rafına alınır.</p>' : ''}
           <div class="satir" style="margin-top:6px"><button class="ikincil" onclick="teslimAl('${esc(x.transferId)}', this)">Teslim al</button>
             ${yoneticiMi() ? `<button class="tehlike" onclick="transferReddet('${esc(x.transferId)}', this)">Reddet</button>` : ''}</div>` : ''}
+        ${x.geriCagrilabilir ? `<button class="ikincil" style="margin-top:8px" onclick="transferGeriCagir('${esc(x.transferId)}', this)">Geri çağır</button>` : ''}
       </div>`).join('') : '<p class="soluk">Açık transfer yok.</p>';
   } catch (e) { hataGoster(e, kutu); }
 }
@@ -611,7 +630,7 @@ async function gecmisYukle() {
   try {
     const l = await api('hareketGecmisi', { urunKodu: $('#gUrun').value.trim(), lokasyonId: $('#gLok').value, tur: $('#gTur').value, limit: 100 });
     kutu.innerHTML = l.length ? `<div class="kart tablo-kap"><table><tr><th>Tarih</th><th>İşlem</th><th>Ürün / Raf</th><th class="sayi">Adet</th><th>Kullanıcı</th></tr>
-      ${l.map((h) => `<tr><td>${tarih(h.tarih)}</td><td>${esc(TUR_ADI[h.tur] || h.tur)}</td><td>${esc(h.urunKodu)}<br><span class="soluk">${esc(h.lokasyonId)} ${esc(h.rafKodu)}</span></td>
+      ${l.map((h) => `<tr><td>${tarih(h.tarih)}</td><td>${esc(TUR_ADI[h.tur] || h.tur)}${h.geriAlindi ? '<br><b class="eksi">Geri alındı</b>' : h.geriAlinabilir ? `<br><button class="ikincil geri-al" onclick="islemGeriAl('${esc(h.hareketId)}', this)">Geri al</button>` : ''}</td><td>${esc(h.urunKodu)}<br><span class="soluk">${esc(h.lokasyonId)} ${esc(h.rafKodu)}</span></td>
         <td class="sayi ${h.miktar < 0 ? 'eksi' : 'arti'}">${h.miktar > 0 ? '+' : ''}${h.miktar}<br><span class="soluk">${h.oncekiMiktar}→${h.sonrakiMiktar}</span></td>
         <td>${esc(h.kullanici)}${h.referans ? `<br><span class="soluk">${esc(h.referans)}</span>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="soluk">Kayıt yok.</p>';
   } catch (e) { hataGoster(e, kutu); }
