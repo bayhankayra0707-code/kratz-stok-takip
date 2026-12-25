@@ -1,0 +1,394 @@
+<style>
+  /* Büyütülebilir fotoğraf */
+  .foto img { cursor: zoom-in; }
+  .vitrin-yazi { pointer-events: none; }
+  .renk-foto { width: 34px; height: 42px; border-radius: 8px; display: inline-grid; vertical-align: middle; margin-right: 8px; }
+  .renk-foto::before { font-size: .8rem; }
+
+  #buyutec { position: fixed; inset: 0; z-index: 40; background: rgba(12,10,20,.94); display: flex; flex-direction: column; color: #fff; }
+  #bSahne { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  #bSahne.tutuldu { cursor: grabbing; }
+  #bResim { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; will-change: transform; pointer-events: none; }
+  .b-cubuk { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
+  .b-cubuk button, #bKapat { min-width: 48px; min-height: 48px; padding: 0 14px; border-radius: 14px; background: rgba(255,255,255,.16); color: #fff; font-weight: 700; font-size: 1.1rem; }
+  .b-cubuk output { min-width: 58px; text-align: center; font-variant-numeric: tabular-nums; }
+  #bKapat { position: absolute; right: 12px; top: 12px; z-index: 2; background: rgba(12,10,20,.7); border: 1px solid rgba(255,255,255,.35); }
+
+  .b-yan { position: absolute; top: 40%; z-index: 2; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: rgba(12,10,20,.6); color: #fff; font-size: 1.5rem; border: 1px solid rgba(255,255,255,.35); }
+  #bOnceki { left: 10px; } #bSonraki { right: 10px; }
+  #bSayi { position: absolute; left: 14px; top: 20px; z-index: 2; background: rgba(12,10,20,.7); border-radius: 10px; padding: 5px 11px; font-weight: 700; font-size: .9rem; }
+  #bKucuk { display: flex; justify-content: center; gap: 8px; padding: 10px 12px 0; }
+  #bKucuk button { padding: 0; width: 46px; height: 62px; border-radius: 9px; overflow: hidden; border: 2px solid transparent; opacity: .55; background: none; }
+  #bKucuk button.secili { border-color: #fff; opacity: 1; }
+  #bKucuk img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #buyutec.tekli .b-yan, #buyutec.tekli #bSayi, #buyutec.tekli #bKucuk { display: none; }
+
+  /* Ürün detayında kaydırmalı galeri */
+  .urun-vitrin.galerili { height: min(560px, 72vh); }
+  .galerili .foto { background: #ecebe8; }
+  .galerili .foto::before { content: none; }
+  .g-ray { position: absolute; inset: 0; display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .g-ray::-webkit-scrollbar { display: none; }
+  .g-ray img { position: static; flex: 0 0 100%; width: 100%; height: 100%; object-fit: contain; scroll-snap-align: center; scroll-snap-stop: always; }
+  .g-ok { position: absolute; top: 42%; z-index: 2; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: rgba(255,255,255,.9); color: var(--murekkep); font-size: 1.4rem; box-shadow: var(--golge); }
+  .g-ok:disabled { opacity: 0; cursor: default; }
+  .g-sol { left: 10px; } .g-sag { right: 10px; }
+  .g-sayi { position: absolute; right: 12px; top: 12px; z-index: 2; background: rgba(20,17,31,.65); color: #fff; border-radius: 10px; padding: 4px 10px; font-size: .82rem; font-weight: 700; }
+  .foto-sayi { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(20,17,31,.62); color: #fff; font: 700 .66rem/1 inherit; font-style: normal; text-align: center; padding: 4px 0; pointer-events: none; }
+
+  /* Fatura / işlem fişi penceresi */
+  #fisPencere { position: fixed; inset: 0; z-index: 25; background: var(--zemin); overflow: auto; }
+  .fis-ust { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--gradyan); color: #fff; }
+  .fis-ust strong { flex: 1; font-size: 1.05rem; }
+  .fis-ic { max-width: 760px; margin: 0 auto; padding: 16px 14px 60px; }
+  .fis-kod { font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+  .fis-kart h3 { margin: 0 0 4px; font-size: 1.3rem; overflow-wrap: anywhere; }
+  .fis-kart th { width: 38%; vertical-align: top; }
+  .fis-kart td { overflow-wrap: anywhere; }
+  #fisBildirim { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 24; display: flex; align-items: center; gap: 10px; width: max-content; max-width: 94%;
+    background: var(--murekkep); color: #fff; padding: 8px 8px 8px 16px; border-radius: 14px; box-shadow: 0 10px 30px rgba(20,17,31,.3); }
+  @media print {
+    body > *:not(#fisPencere) { display: none !important; }
+    #fisPencere { position: static; background: #fff; }
+    .fis-ust, .yazdirma { display: none !important; }
+  }
+</style>
+
+<div id="fisPencere" class="gizli" role="dialog" aria-modal="true" aria-label="Fatura ve işlem fişleri">
+  <div class="fis-ust"><button class="ust-btn gizli" id="fisGeri" onclick="fisListeCiz()" aria-label="Fiş listesine dön">‹</button>
+    <strong>Fatura / İşlem Fişleri</strong><button class="ust-btn" onclick="fisKapat()" aria-label="Kapat">✕</button></div>
+  <div class="fis-ic">
+    <div class="kart yazdirma" id="fisFiltre">
+      <form onsubmit="event.preventDefault(); fisKodAra()">
+        <div class="alan"><label for="fQ">Kod, ürün, renk veya kullanıcı</label>
+          <div class="satir"><input id="fQ" placeholder="örn. FAT-20261225-0001" autocomplete="off" oninput="fisListeCiz()"><button class="ikincil" type="submit">Ara</button></div></div>
+      </form>
+      <div class="satir">
+        <div class="alan"><label for="fTur">İşlem türü</label><select id="fTur" onchange="fisListeCiz()">
+          <option value="">Tümü</option><option>Giriş</option><option>Çıkış</option><option>Transfer</option><option>Düzeltme</option></select></div>
+        <div class="alan"><label for="fTarih">Tarih</label><input id="fTarih" type="date" onchange="fisListeCiz()"></div>
+      </div>
+    </div>
+    <div id="fisIcerik"></div>
+  </div>
+</div>
+<div id="fisBildirim" class="gizli" role="status"></div>
+
+<div id="buyutec" class="gizli" role="dialog" aria-modal="true" aria-label="Ürün fotoğrafı">
+  <button id="bKapat" aria-label="Kapat">✕</button>
+  <div id="bSahne"><img id="bResim" alt="Ürün fotoğrafı" draggable="false"></div>
+  <button id="bOnceki" class="b-yan" aria-label="Önceki fotoğraf">‹</button><button id="bSonraki" class="b-yan" aria-label="Sonraki fotoğraf">›</button><span id="bSayi"></span>
+  <div id="bKucuk"></div>
+  <div class="b-cubuk"><button id="bEksi" aria-label="Uzaklaştır">−</button><output id="bOran">%100</output><button id="bArti" aria-label="Yakınlaştır">+</button><button id="bSifir">Sıfırla</button></div>
+</div>
+
+<script>
+/* Eklentiler.html — mevcut dosyaları değiştirmeden eklenen istemci modülleri.
+   Ana betikten SONRA yüklenmelidir (Index.html içinde </body> etiketinden hemen önce). */
+(() => {
+  'use strict';
+
+  /* ===== 0) Ürün fotoğrafları: Fotograflar.html içindeki FOTO_GALERI (MODEL-RENK -> fotoğraf listesi) ===== */
+  const GALERI = {};   /* fotoğraf adresi -> aynı ürünün tüm fotoğrafları */
+  function fotoAdresi(v) {
+    const h = 'https:' + '/' + '/', p = v.slice(2).split('@'), k = p[1] && p[1].split(',');
+    if (v.indexOf('z:') === 0) return h + 'static.zara.net/assets/public/' + p[0] + '/' + p[0].split('/').pop() + '.jpg?w=600';
+    if (v.indexOf('u:') === 0) return h + 'images.unsplash.com/photo-' + p[0] + (k ? '?w=600&h=900&fit=crop&crop=focalpoint&fp-x=' + k[0] + '&fp-y=' + k[1] + '&fp-z=' + k[2] : '?w=600') + '&q=75&auto=format';
+    return v;
+  }
+  function fotoEkle(d) {
+    if (d && typeof d === 'object') [].concat(d.urunler || [], d.benzerler || [], d.urun || []).forEach((u) => {
+      /* Urunler sayfasındaki "gorsel" sütununa elle yazılan link önceliklidir (birden çok link boşlukla ayrılabilir) */
+      const elle = u.gorsel && u.gorsel.indexOf('crop=faces,entropy') < 0 && u.gorsel.trim().split(/\s+/);
+      const l = elle || (FOTO_GALERI[String(u.urunKodu).split('-').slice(0, 3).join('-')] || []).map(fotoAdresi);
+      if (!l.length) return;
+      u.gorsel = l[0]; l.forEach((a) => { GALERI[a] = l; });
+    });
+    return d;
+  }
+
+  /* ===== 1) Yedek görsel: kırık fotoğraf yerine ürünün kendi renginde çizim ===== */
+  const RENK = [['siyah', '#1d1d20'], ['beyaz', '#fbfbf9'], ['ekru', '#efe6d2'], ['krem', '#f1e6cf'], ['bej', '#d8c3a0'], ['camel', '#b98650'], ['taba', '#a5673a'], ['vizon', '#a08c7d'],
+    ['kahve', '#5f4030'], ['haki', '#6f6f45'], ['antrasit', '#3b3e44'], ['füme', '#55585e'], ['gri', '#9a9da3'], ['gümüş', '#c3c6cb'], ['lacivert', '#1f2c4f'], ['indigo', '#33457a'], ['buz mavi', '#cfe2ee'],
+    ['açık mavi', '#a9c8e6'], ['mavi', '#4472b8'], ['turkuaz', '#35b0ab'], ['mint', '#b5e0cb'], ['yeşil', '#3e7c54'], ['bordo', '#6d1f30'], ['kırmızı', '#c22f35'], ['pudra', '#e8c6c0'], ['fuşya', '#cf2f82'],
+    ['pembe', '#eb9ab6'], ['lila', '#c3aee0'], ['mor', '#6f4a9c'], ['turuncu', '#e27d34'], ['hardal', '#c9982f'], ['sarı', '#edce4c'], ['altın', '#cfab58']];
+  const SEKIL = [
+    [/ayakkabı|sneaker|bot|çizme|sandalet|terlik|topuklu|loafer/, 'M40 170 Q42 120 60 122 Q90 150 130 158 Q165 164 164 188 L164 200 L40 200 Z'],
+    [/çanta/, 'M50 110 H150 L162 205 H38 Z M72 110 Q72 62 100 62 Q128 62 128 110 L118 110 Q118 74 100 74 Q82 74 82 110 Z'],
+    [/pantolon|jean|baggy|tayt|jogger|eşofman alt|şort/, 'M62 50 H138 L150 215 H112 L100 105 L88 215 H50 Z'],
+    [/elbise|tulum/, 'M78 45 L88 62 H112 L122 45 L134 80 L122 112 L154 215 H46 L78 112 L66 80 Z'],
+    [/etek/, 'M68 75 H132 L156 195 H44 Z'],
+    [/şapka|bere|kep/, 'M48 150 Q48 80 100 80 Q152 80 152 150 L176 160 Q170 172 140 166 H48 Z'],
+    [/./, 'M76 50 Q100 72 124 50 L172 78 L156 118 L138 108 V210 H62 V108 L44 118 L28 78 Z']
+  ];
+  const kucuk = (v) => String(v || '').toLocaleLowerCase('tr-TR');
+  function yedekGorsel(u) {
+    const ad = kucuk([u.urunAdi, u.altKategori, u.kategori].join(' ')), renkAdi = kucuk(u.renk);
+    const bul = (m) => RENK.find((r) => m.indexOf(r[0]) >= 0);
+    const renk = (bul(renkAdi) || bul(kucuk(u.urunAdi)) || ['', '#b9b3c9'])[1];
+    const yol = SEKIL.find((s) => s[0].test(ad))[1];
+    const ns = 'http:' + '/' + '/www.w3.org/2000/svg';
+    const svg = '<svg xmlns="' + ns + '" width="800" height="1000" viewBox="0 0 200 250"><rect width="200" height="250" fill="#ebe7ef"/>' +
+      '<path d="' + yol + '" fill="' + renk + '" stroke="#00000030" stroke-width="1.5" stroke-linejoin="round"/>' +
+      '<text x="100" y="236" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#5d5870">' + esc(u.renk || '') + '</text></svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+  /* error olayı yakalama aşamasında tutulur; mevcut onerror="this.remove()" çalışmadan yedek görsel konur. */
+  document.addEventListener('error', (e) => {
+    const im = e.target;
+    if (!(im instanceof HTMLImageElement) || !im.closest('.foto') || im.dataset.yedek) return;
+    e.stopPropagation();
+    if (im.closest('.g-ray') && im.parentNode.children.length > 1) { im.remove(); return; }   /* galeride açılmayan kare atlanır */
+    im.dataset.yedek = '1';
+    const adres = im.getAttribute('src');
+    const satir = im.closest('[data-kod]'), kod = satir && satir.dataset.kod;
+    const u = S.urunler[kod] || Object.values(S.urunler).find((x) => x.gorsel === adres) || { urunAdi: (im.closest('.urun-vitrin') || document.body).querySelector('h2')?.textContent || '' };
+    im.src = yedekGorsel(u);
+  }, true);
+
+  /* Ürün listesinde her rengin kendi fotoğrafı satırında görünür (kart başındaki foto yalnızca ilk renge aittir). */
+  const eskiListe = window.urunListesiCiz;
+  window.urunListesiCiz = function () {
+    eskiListe();
+    document.querySelectorAll('#liste tr.tik').forEach((tr) => {
+      const u = S.urunler[tr.title]; if (!u) return;
+      tr.dataset.kod = tr.title;
+      tr.cells[0].insertAdjacentHTML('afterbegin', gorsel(u, 'renk-foto'));
+    });
+    document.querySelectorAll('#liste .model-foto').forEach((f) => {
+      const im = f.querySelector('img'), l = im && GALERI[im.getAttribute('src')];
+      if (l && l.length > 1) f.insertAdjacentHTML('beforeend', '<i class="foto-sayi">' + l.length + ' foto</i>');
+    });
+  };
+
+  /* Ürün detayında kaydırmalı galeri */
+  const eskiDetay = window.urunDetayEkrani;
+  window.urunDetayEkrani = async function (kod) {
+    await eskiDetay(kod);
+    const v = $('#app .urun-vitrin'), f = v && v.querySelector('.foto'), im = f && f.querySelector('img'), l = im && GALERI[im.getAttribute('src')];
+    if (!l) return;
+    v.classList.add('galerili');
+    f.innerHTML = '<div class="g-ray">' + l.map((a) => '<img src="' + esc(a) + '" alt="">').join('') + '</div>';
+    if (l.length < 2) return;
+    v.insertAdjacentHTML('beforeend', '<button class="g-ok g-sol" aria-label="Önceki fotoğraf">‹</button><button class="g-ok g-sag" aria-label="Sonraki fotoğraf">›</button><div class="g-sayi"></div>');
+    const ray = f.querySelector('.g-ray'), no = () => Math.round(ray.scrollLeft / ray.clientWidth);
+    const ciz = () => {
+      const n = ray.children.length, s = no();
+      v.querySelector('.g-sayi').textContent = (s + 1) + ' / ' + n;
+      v.querySelector('.g-sol').disabled = s <= 0; v.querySelector('.g-sag').disabled = s >= n - 1;
+    };
+    const kay = (yon) => ray.scrollTo({ left: (no() + yon) * ray.clientWidth, behavior: 'smooth' });
+    v.querySelector('.g-sol').onclick = () => kay(-1); v.querySelector('.g-sag').onclick = () => kay(1);
+    ray.addEventListener('scroll', ciz, { passive: true }); ciz();
+  };
+
+  /* ===== 2) Büyüteç: tekerlek, +/−, iki parmak, sürükleme ===== */
+  const kutu = $('#buyutec'), sahne = $('#bSahne'), resim = $('#bResim');
+  const EN_AZ = 1, EN_COK = 6;
+  let z = 1, x = 0, y = 0, sonDokunma = 0, hareketVar = false, tikTik = null;
+  const isaretci = new Map();
+
+  function uygula() {
+    const g = sahne.clientWidth, h = sahne.clientHeight;
+    /* object-fit: contain sonrası resmin gerçek alanı; boşluğa kaçmayı engeller */
+    const o = Math.min(g / (resim.naturalWidth || g), h / (resim.naturalHeight || h));
+    const rg = (resim.naturalWidth || g) * o, rh = (resim.naturalHeight || h) * o;
+    const sinir = (k, alan, boy) => {
+      const bosluk = (alan - boy) / 2 * z, tam = boy * z;
+      return tam <= alan ? (alan - alan * z) / 2 : Math.min(-bosluk, Math.max(alan - tam - bosluk, k));
+    };
+    x = sinir(x, g, rg); y = sinir(y, h, rh);
+    resim.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + z + ')';
+    $('#bOran').textContent = '%' + Math.round(z * 100);
+    $('#bEksi').disabled = z <= EN_AZ; $('#bArti').disabled = z >= EN_COK;
+  }
+  function yakinlas(yeni, px, py) {
+    yeni = Math.min(EN_COK, Math.max(EN_AZ, yeni));
+    if (px == null) { px = sahne.clientWidth / 2; py = sahne.clientHeight / 2; }
+    x = px - (px - x) * yeni / z; y = py - (py - y) * yeni / z; z = yeni; uygula();
+  }
+  const sifirla = () => { z = 1; x = 0; y = 0; uygula(); };
+  const konum = (e) => { const r = sahne.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+
+  let onceki = null, liste = [], sira = 0, ikiParmak = false;
+  function goster(n) {
+    sira = (n + liste.length) % liste.length;
+    const adres = liste[sira];
+    isaretci.clear();
+    resim.onload = sifirla;
+    resim.onerror = () => { if (resim.getAttribute('src') !== adres) resim.src = adres; };
+    /* Adres boyut parametresi taşıyorsa büyütünce daha net sürümü istenir */
+    resim.src = /(unsplash\.com|zara\.net)/.test(adres) ? adres.replace('?w=600', '?w=1600').replace('&h=900', '&h=2400') : adres;
+    $('#bSayi').textContent = (sira + 1) + ' / ' + liste.length;
+    [...$('#bKucuk').children].forEach((b, k) => b.classList.toggle('secili', k === sira));
+    sifirla();
+  }
+  function buyut(im) {
+    const adres = im.getAttribute('src');
+    liste = GALERI[adres] || [adres];
+    onceki = document.activeElement;
+    kutu.classList.toggle('tekli', liste.length < 2);
+    $('#bKucuk').innerHTML = liste.length < 2 ? '' : liste.map((a, k) => '<button aria-label="' + (k + 1) + '. fotoğraf"><img src="' + esc(a.replace('?w=600&h=900', '?w=120&h=180').replace('?w=600', '?w=120')) + '" alt=""></button>').join('');
+    [...$('#bKucuk').children].forEach((b, k) => { b.onclick = () => goster(k); });
+    kutu.classList.remove('gizli'); goster(Math.max(0, liste.indexOf(adres))); $('#bKapat').focus();
+  }
+  function buyutecKapat() { kutu.classList.add('gizli'); isaretci.clear(); resim.onload = resim.onerror = null; resim.removeAttribute('src'); if (onceki && onceki.focus) onceki.focus(); }
+
+  /* Yakalama aşaması: foto, liste düğmesinin içinde olsa da ürünü seçmek yerine büyür */
+  document.addEventListener('click', (e) => {
+    const f = e.target.closest && e.target.closest('.foto'), im = f && (e.target.tagName === 'IMG' ? e.target : f.querySelector('img'));
+    if (!im) return;
+    e.preventDefault(); e.stopPropagation(); buyut(im);
+  }, true);
+
+  $('#bKapat').onclick = buyutecKapat;
+  $('#bSifir').onclick = sifirla;
+  $('#bOnceki').onclick = () => goster(sira - 1);
+  $('#bSonraki').onclick = () => goster(sira + 1);
+  $('#bArti').onclick = () => yakinlas(z * 1.5);
+  $('#bEksi').onclick = () => yakinlas(z / 1.5);
+  sahne.addEventListener('wheel', (e) => { e.preventDefault(); const p = konum(e); yakinlas(z * Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0018)), p.x, p.y); }, { passive: false });
+  sahne.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    sahne.setPointerCapture(e.pointerId); isaretci.set(e.pointerId, konum(e)); sahne.classList.add('tutuldu');
+    if (isaretci.size === 1) { hareketVar = ikiParmak = false; tikTik = konum(e); } else hareketVar = ikiParmak = true;
+  });
+  sahne.addEventListener('pointermove', (e) => {
+    const eski = isaretci.get(e.pointerId); if (!eski) return;
+    const yeni = konum(e);
+    if (isaretci.size === 1) {
+      if (Math.hypot(yeni.x - tikTik.x, yeni.y - tikTik.y) > 8) hareketVar = true;
+      x += yeni.x - eski.x; y += yeni.y - eski.y; isaretci.set(e.pointerId, yeni); uygula();
+    } else if (isaretci.size === 2) {
+      const diger = [...isaretci].find((p) => p[0] !== e.pointerId)[1];
+      const d0 = Math.hypot(eski.x - diger.x, eski.y - diger.y) || 1, d1 = Math.hypot(yeni.x - diger.x, yeni.y - diger.y);
+      x += (yeni.x - eski.x) / 2; y += (yeni.y - eski.y) / 2;
+      isaretci.set(e.pointerId, yeni);
+      yakinlas(z * d1 / d0, (yeni.x + diger.x) / 2, (yeni.y + diger.y) / 2);
+    }
+  });
+  const birak = (e) => {
+    if (!isaretci.delete(e.pointerId) || isaretci.size) return;
+    sahne.classList.remove('tutuldu');
+    if (e.type === 'pointerup' && z === 1 && !ikiParmak && liste.length > 1) {   /* yakınlaşma yokken yana kaydırınca fotoğraf değişir */
+      const p = konum(e), dx = p.x - tikTik.x;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(p.y - tikTik.y)) return goster(sira + (dx < 0 ? 1 : -1));
+    }
+    if (e.type === 'pointerup' && !hareketVar) {   /* çift dokunma / çift tık */
+      if (e.timeStamp - sonDokunma < 320) { const p = konum(e); z > 1 ? sifirla() : yakinlas(2.5, p.x, p.y); sonDokunma = 0; } else sonDokunma = e.timeStamp;
+    }
+  };
+  sahne.addEventListener('pointerup', birak); sahne.addEventListener('pointercancel', birak);
+  window.addEventListener('resize', () => { if (!kutu.classList.contains('gizli')) uygula(); });
+  document.addEventListener('keydown', (e) => {
+    if (!kutu.classList.contains('gizli')) {
+      if (e.key === 'Escape') buyutecKapat(); else if (e.key === '+' || e.key === '=') yakinlas(z * 1.5); else if (e.key === '-') yakinlas(z / 1.5); else if (e.key === '0') sifirla(); else if (e.key === 'ArrowLeft') goster(sira - 1); else if (e.key === 'ArrowRight') goster(sira + 1);
+    } else if (e.key === 'Escape') window.fisKapat();
+  });
+
+  /* ===== 3) Ana ekran: Admin karşılaması ve fiş kutucuğu ===== */
+  const eskiAna = window.anaEkran;
+  window.anaEkran = function () {
+    eskiAna();
+    if (rol() === 'ADMIN') { const ad = $('.karsilama-ad'); if (ad) ad.textContent = 'Merhaba Admin 👋'; }
+    const izgara = $('#app .izgara');
+    if (izgara) izgara.insertAdjacentHTML('beforeend', '<button class="kutucuk" onclick="fisAc()"><span>🧾</span>Fatura / İşlem Fişleri</button>');
+  };
+
+  /* ===== 4) Fatura / işlem fişi ===== */
+  const YAZAN = ['stokGiris', 'stokCikis', 'transferBaslat', 'transferTeslimAl', 'transferReddet', 'sayimGir', 'sayimOnayla'];
+  const eskiApi = window.api;
+  window.api = async function (islem, payload) {
+    if (YAZAN.indexOf(islem) < 0 || typeof google.script.run.faturaApi !== 'function') return fotoEkle(await eskiApi(islem, payload));
+    const r = await sunucu('faturaApi', islem, S.token, payload || {});
+    if (!r.ok) throw r;
+    if (r.data && r.data.faturaKodu) fisBildir(r.data.faturaKodu);
+    return r.data;
+  };
+  function fisBildir(kod) {
+    const b = $('#fisBildirim');
+    b.innerHTML = '<span>Fiş: <b class="fis-kod">' + esc(kod) + '</b></span><button class="ikincil">Fişi aç</button>';
+    b.querySelector('button').onclick = () => { b.classList.add('gizli'); fisAc(kod); };
+    b.classList.remove('gizli'); clearTimeout(fisBildir.z); fisBildir.z = setTimeout(() => b.classList.add('gizli'), 12000);
+  }
+
+  const GRUP = { GIRIS: 'Giriş', IADE_GIRIS: 'Giriş', SATIS_CIKIS: 'Çıkış', ONLINE_CIKIS: 'Çıkış', FIRE_CIKIS: 'Çıkış', SAYIM_DUZELTME: 'Düzeltme' };
+  const DIS = { GIRIS: 'Tedarikçi / üretim', IADE_GIRIS: 'Müşteri (iade)', SATIS_CIKIS: 'Müşteri (mağaza satışı)', ONLINE_CIKIS: 'Müşteri (online sipariş)', FIRE_CIKIS: 'Fire / imha' };
+  let FISLER = [];
+
+  function fisYorumla(f) {
+    const cik = f.satirlar.find((s) => s.miktar < 0), gir = f.satirlar.find((s) => s.miktar >= 0), s = cik || gir, u = S.urunler[s.urunKodu] || {};
+    const yer = (r) => r ? lokAd(r.lokasyonId) + (r.rafKodu ? ' / ' + r.rafKodu : '') : '';
+    let kaynak = yer(cik), hedef = yer(gir);
+    const t = s.transfer;
+    if (s.tur === 'SAYIM_DUZELTME') { kaynak = hedef = yer(s); }
+    else if (s.tur === 'TRANSFER_CIKIS') hedef = t ? lokAd(t.hedef) : 'Transfer: ' + s.referans;
+    else if (s.tur === 'TRANSFER_GIRIS') kaynak = t ? lokAd(t.kaynak) : 'Transfer: ' + s.referans;
+    else if (s.tur === 'TRANSFER_IADE') kaynak = t ? lokAd(t.hedef) + ' (reddetti)' : 'Transfer: ' + s.referans;
+    else if (DIS[s.tur]) { if (cik) hedef = DIS[s.tur]; else kaynak = DIS[s.tur]; }
+    return { kod: f.kod, tarih: f.tarih, grup: GRUP[s.tur] || 'Transfer', tur: cik && gir ? 'Raf transferi' : (TUR_ADI[s.tur] || s.tur), kullanici: s.kullanici, u, urunKodu: s.urunKodu,
+      urunAdi: u.urunAdi || s.urunKodu, renk: u.renk || '—', beden: u.beden ? bedenEt(u.beden) : '—', miktar: s.tur === 'SAYIM_DUZELTME' ? (s.miktar > 0 ? '+' : '') + s.miktar : Math.abs(s.miktar),
+      stok: s.onceki !== '' && s.onceki != null ? s.onceki + ' → ' + s.sonraki : '', kaynak, hedef, referans: s.referans || (t && t.id) || '' };
+  }
+  async function urunleriHazirla() {
+    if (S.liste) return;
+    try { S.liste = await window.api('urunListesi', {}); S.liste.urunler.forEach((u) => { S.urunler[u.urunKodu] = u; }); } catch (e) { if (e.code === 'OTURUM_YOK') throw e; }
+  }
+  async function fisGetir(kod) {
+    const [r] = await Promise.all([sunucu('faturaListesi', S.token, { kod: kod || '' }), urunleriHazirla()]);
+    if (!r.ok) throw r;
+    return r.data.map(fisYorumla);
+  }
+  const fisHata = (e) => { if (e.code === 'OTURUM_YOK') window.fisKapat(); hataGoster(e, $('#fisIcerik')); };
+  const listeModu = (acik) => { $('#fisGeri').classList.toggle('gizli', acik); $('#fisFiltre').classList.toggle('gizli', !acik); };
+
+  window.fisAc = async function (kod) {
+    $('#fisPencere').classList.remove('gizli'); $('#fisPencere').scrollTop = 0;
+    $('#fQ').value = ''; $('#fTur').value = ''; $('#fTarih').value = '';
+    listeModu(!kod); $('#fisIcerik').innerHTML = '<p class="soluk">Yükleniyor…</p>'; FISLER = [];
+    try {
+      FISLER = await fisGetir();
+      if (!kod) return fisListeCiz();
+      if (!FISLER.some((f) => f.kod === kod)) FISLER = (await fisGetir(kod)).concat(FISLER);
+      fisGoster(kod);
+    } catch (e) { fisHata(e); }
+  };
+  window.fisKapat = () => $('#fisPencere').classList.add('gizli');
+
+  window.fisListeCiz = function () {
+    listeModu(true);
+    const q = kucuk($('#fQ').value.trim()), g = $('#fTur').value, gun = $('#fTarih').value;
+    const l = FISLER.filter((f) => (!g || f.grup === g) && (!gun || new Date(f.tarih).toLocaleDateString('sv-SE') === gun) &&
+      (!q || kucuk([f.kod, f.urunKodu, f.urunAdi, f.renk, f.kullanici, f.tur, f.referans].join(' ')).indexOf(q) >= 0));
+    $('#fisIcerik').innerHTML = l.length ? '<p class="soluk">' + l.length + ' fiş</p>' + l.map((f) => '<button class="liste-oge" data-fis="' + esc(f.kod) + '"><span class="fis-kod">' + esc(f.kod) + '</span> · ' + esc(f.tur) +
+      '<br>' + esc(f.urunAdi) + ' · ' + esc(f.renk) + ' · <b>' + esc(f.miktar) + ' adet</b><br><span class="soluk">' + tarih(f.tarih) + ' · ' + esc(f.kullanici) + '</span></button>').join('')
+      : '<p class="soluk">Bu filtreye uyan fiş yok. Eski bir fiş için kodun tamamını yazıp Ara düğmesine basın.</p>';
+  };
+  $('#fisIcerik').addEventListener('click', (e) => { const b = e.target.closest('[data-fis]'); if (b) fisGoster(b.dataset.fis); });
+
+  window.fisKodAra = async function () {
+    const kod = $('#fQ').value.trim().toUpperCase();
+    if (!/^FAT-\d{8}-\d+$/.test(kod)) return fisListeCiz();
+    if (!FISLER.some((f) => f.kod === kod)) {
+      $('#fisIcerik').innerHTML = '<p class="soluk">Aranıyor…</p>';
+      try { FISLER = (await fisGetir(kod)).concat(FISLER); } catch (e) { return fisHata(e); }
+    }
+    if (FISLER.some((f) => f.kod === kod)) fisGoster(kod); else $('#fisIcerik').innerHTML = hataHTML({ message: kod + ' bulunamadı ya da bu fişi görme yetkiniz yok.' });
+  };
+
+  function fisGoster(kod) {
+    const f = FISLER.find((k) => k.kod === kod);
+    if (!f) { $('#fisIcerik').innerHTML = hataHTML({ message: kod + ' bulunamadı ya da bu fişi görme yetkiniz yok.' }); return listeModu(true); }
+    listeModu(false); $('#fisPencere').scrollTop = 0;
+    const satir = (a, b) => b === '' ? '' : '<tr><th>' + a + '</th><td>' + esc(b) + '</td></tr>';
+    $('#fisIcerik').innerHTML = '<div class="kart fis-kart" data-kod="' + esc(f.urunKodu) + '"><span class="soluk">Fatura / İşlem Kodu</span><h3 class="fis-kod">' + esc(f.kod) + '</h3>' +
+      '<div class="urun-satir" style="margin:14px 0">' + gorsel(f.u, 'model-foto') + '<div><strong>' + esc(f.urunAdi) + '</strong><br><span class="soluk">' + esc(f.urunKodu) + '</span></div></div><table>' +
+      satir('Tarih - saat', tarih(f.tarih)) + satir('İşlem türü', f.grup + ' · ' + f.tur) + satir('İşlemi yapan', f.kullanici) + satir('Renk', f.renk) + satir('Beden', f.beden) +
+      satir('Miktar', f.miktar + ' adet') + satir('Kaynak', f.kaynak) + satir('Hedef', f.hedef) + satir('Stok (önce → sonra)', f.stok) + satir('Referans', f.referans) +
+      '</table><p class="soluk">Bu fiş iç takip belgesidir, mali fatura yerine geçmez.</p><button class="birincil yazdirma" onclick="window.print()">Yazdır / PDF</button></div>';
+  }
+
+  const eskiKapat = window.oturumuKapat;
+  window.oturumuKapat = function (m) { window.fisKapat(); $('#fisBildirim').classList.add('gizli'); FISLER = []; S.liste = null; eskiKapat(m); };
+})();
+</script>
