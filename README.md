@@ -32,6 +32,7 @@ Google Apps Script (sunucu ve web yayını), Google Sheets (veritabanı), HTML/C
 |---|---|
 | Kod.gs | Yetki, stok, transfer, sayım, uyarı ve kurulum işlemleri |
 | Fatura.gs | Fiş kodu üretimi ve fiş listesi |
+| Demo.gs | Sınıf demosu için 12 grup hesabını açar ve kapatır |
 | Index.html | Sayfa iskeleti; diğer HTML dosyalarını içine alır |
 | Stil.html | Renkler ve genel görünüm |
 | Uygulama.html | Ana ekranlar ve istemci mantığı |
