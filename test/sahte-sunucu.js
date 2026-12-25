@@ -1,0 +1,17 @@
+// Sunucu kodunu (.gs) Node.js içinde, bellekte duran sahte bir e-tabloyla çalıştırır. Gerçek sisteme bağlanmaz.
+const SIFRE='Test-'+Math.random().toString(36).slice(2,10)+'7a';   // her çalıştırmada rastgele
+const fs=require('fs'),vm=require('vm');
+module.exports=function(){
+ const sheets={};
+ function mk(name){const rows=[];const s={name,rows,getName:()=>name,getLastRow:()=>{let n=rows.length;while(n&&(!rows[n-1]||rows[n-1].every(x=>x===''||x==null)))n--;return n},getLastColumn:()=>Math.max(0,...rows.map(r=>r.length)),getMaxColumns:()=>30,getMaxRows:()=>99999,insertRowsAfter(){},insertColumnsAfter(){},setFrozenRows(){},appendRow(r){rows.length=s.getLastRow();rows.push(r.slice())},clearContents(){rows.length=0},kor:{setDescription(){return this},setWarningOnly(v){s.uyari=v;return this},getEditors:()=>['b'],removeEditors(){s.kapali=true},canDomainEdit:()=>false},getProtections:()=>[s.kor],protect:()=>s.kor,
+  getRange(a,b,h=1,w=1){if(typeof a==='string')return{setNumberFormat(){return this}};const g={getValues:()=>Array.from({length:h},(_,i)=>Array.from({length:w},(_,j)=>rows[a-1+i]?.[b-1+j]??'')),getValue:()=>rows[a-1]?.[b-1]??'',setValue(v){return g.setValues([[v]])},setValues(v){v.forEach((r,i)=>{const q=rows[a-1+i]=rows[a-1+i]||[];r.forEach((x,j)=>{while(q.length<b-1+j)q.push('');q[b-1+j]=x})});return g},setFontWeight(){return g},setBackground(){return g},setNumberFormat(){return g},clearContent(){for(let i=0;i<h;i++)for(let j=0;j<w;j++)if(rows[a-1+i])rows[a-1+i][b-1+j]='';return g},getRow:()=>a,createTextFinder:t=>({matchEntireCell(){return this},matchCase(){return this},findNext(){for(let i=0;i<h;i++)if(String(rows[a-1+i]?.[b-1])===t)return{getRow:()=>a+i};return null}})};return g}};return s}
+ const ss={getSheetByName:n=>sheets[n]||null,insertSheet:n=>sheets[n]=mk(n),getSheets:()=>Object.values(sheets)};
+ const cache={};const crypto=require('crypto');
+ const ctx={console:{log(){},error(...a){ctx.err=a}},Logger:{log(){}},SpreadsheetApp:{getActive:()=>ss,flush(){},ProtectionType:{SHEET:1}},Session:{getActiveUser:()=>({getEmail:()=>'a'}),getEffectiveUser:()=>({getEmail:()=>'a'})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:k=>k==='DEMO_SIFRE'?SIFRE:null,setProperty(){}})},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},CacheService:{getScriptCache:()=>({get:k=>cache[k]??null,put:(k,v)=>{cache[k]=v},remove:k=>delete cache[k],getAll:a=>Object.fromEntries(a.filter(k=>cache[k]!=null).map(k=>[k,cache[k]]))})},
+  Utilities:{getUuid:()=>crypto.randomUUID(),formatDate:(d,z,f)=>{const p=new Date(d).toLocaleString('sv-SE',{timeZone:'Europe/Istanbul'}).replace(/\D/g,'');return f==='yy'?p.slice(2,4):f==='yyyyMMdd'?p.slice(0,8):p.slice(2)},computeDigest:(a,t)=>[...crypto.createHash('sha256').update(String(t)).digest()].map(x=>x>127?x-256:x),DigestAlgorithm:{SHA_256:1},Charset:{UTF_8:1},base64Encode:b=>Buffer.from(b.map(x=>x&255)).toString('base64'),computeHmacSha256Signature:(a,b)=>[...crypto.createHmac('sha256',String(b)).update(String(a)).digest()]},ScriptApp:{getProjectTriggers:()=>ctx.tet||[],deleteTrigger(){},newTrigger:n=>({timeBased(){return this},everyHours(){return this},create(){ctx.tet=[{getHandlerFunction:()=>n,getUniqueId:()=>'77'}]}})},HtmlService:{}};
+ vm.createContext(ctx);
+ const oku=f=>fs.readFileSync(require('path').join(__dirname,'..',f),'utf8');
+ vm.runInContext(['Kod.gs','Fatura.gs','Senaryo.gs','Magaza.gs','Demo.gs'].map(oku).join('\n'),ctx);
+ ctx.kurulum();ctx.faturaKurulum();return ctx};
+module.exports.SIFRE=SIFRE;
