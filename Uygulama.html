@@ -6,8 +6,8 @@
  * ========================================================================= */
 
 const S = {
-  token: sessionStorage.getItem('ms_token'),
-  veri: JSON.parse(sessionStorage.getItem('ms_veri') || 'null'),
+  token: sessionStorage.getItem('kr_token'),
+  veri: JSON.parse(sessionStorage.getItem('kr_veri') || 'null'),
   ekran: 'ana', arg: null,
   urunler: {},        // aramada gelen ürünler (kod → ürün)
   formIstekId: null   // açık formun istek kimliği — başarıya kadar sabit (çift kayıt koruması)
@@ -55,15 +55,15 @@ async function api(islem, payload) {
 /** Stok değiştiren işlemleri gönderir: buton kilitlenir, istek "bekleyen" olarak saklanır. (S3, S4) */
 async function islemGonder(islem, payload, btn) {
   payload.istekId = payload.istekId || uuid();
-  localStorage.setItem('ms_bekleyen', JSON.stringify({ islem, payload, zaman: Date.now(), kullanici: S.veri.kullanici.kullaniciId }));
+  localStorage.setItem('kr_bekleyen', JSON.stringify({ islem, payload, zaman: Date.now(), kullanici: S.veri.kullanici.kullaniciId }));
   const eski = btn ? btn.textContent : '';
   if (btn) { btn.disabled = true; btn.textContent = 'Kaydediliyor…'; }
   try {
     const r = await api(islem, payload);
-    localStorage.removeItem('ms_bekleyen');
+    localStorage.removeItem('kr_bekleyen');
     return r;
   } catch (e) {
-    if (e.code !== 'BAGLANTI' && e.code !== 'ZAMAN_ASIMI') localStorage.removeItem('ms_bekleyen'); // sunucu cevap verdi = durum belli
+    if (e.code !== 'BAGLANTI' && e.code !== 'ZAMAN_ASIMI') localStorage.removeItem('kr_bekleyen'); // sunucu cevap verdi = durum belli
     throw e;
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = eski; }
@@ -128,7 +128,7 @@ async function girisYap(form) {
 }
 function oturumuBaslat(d) {
   S.token = d.token; S.veri = d.veri;
-  sessionStorage.setItem('ms_token', S.token); sessionStorage.setItem('ms_veri', JSON.stringify(S.veri));
+  sessionStorage.setItem('kr_token', S.token); sessionStorage.setItem('kr_veri', JSON.stringify(S.veri));
   ustBilgi();
   taslakGeriYukle() || git('ana');
 }
@@ -146,10 +146,10 @@ function kodluSifreEkrani(tur) {
     <div class="kart" style="margin-top:4vh">
       <div class="marka"><div class="marka-logo">K</div><div><div class="marka-ad" style="font-size:1.3rem">KRATZ</div><span class="marka-alt">${yeni ? 'Hesabımı oluştur' : 'Şifremi unuttum'}</span></div></div>
       <div class="uyari-kutu" style="color:var(--metin)">${yeni
-        ? 'İşe girişte şirketten size <b>kullanıcı adı (personel no, ör. ms26001)</b> ve <b>aktivasyon kodu</b> verilir. Bu ikisiyle kendi şifrenizi belirleyin. Kodunuz yoksa ya da süresi dolduysa mağaza müdürünüze başvurun.'
+        ? 'İşe girişte şirketten size <b>kullanıcı adı (personel no, ör. kr26001)</b> ve <b>aktivasyon kodu</b> verilir. Bu ikisiyle kendi şifrenizi belirleyin. Kodunuz yoksa ya da süresi dolduysa mağaza müdürünüze başvurun.'
         : 'Mağaza müdürünüzden <b>şifre sıfırlama kodu</b> isteyin (Personel Yönetimi → Şifre sıfırlama kodu). Kod 24 saat geçerlidir. Kilitlenen hesaplar da bu yolla açılır.'}</div>
       <form onsubmit="event.preventDefault(); kodluSifreGonder('${tur}', this)">
-        <div class="alan"><label for="kkAdi">Kullanıcı adı (personel no)</label><input id="kkAdi" autocomplete="username" autocapitalize="none" required placeholder="ms26001"></div>
+        <div class="alan"><label for="kkAdi">Kullanıcı adı (personel no)</label><input id="kkAdi" autocomplete="username" autocapitalize="none" required placeholder="kr26001"></div>
         <div class="alan"><label for="kkKod">${yeni ? 'Aktivasyon kodu' : 'Şifre sıfırlama kodu'}</label><input id="kkKod" autocomplete="one-time-code" autocapitalize="characters" required placeholder="XXXX-XXXX"></div>
         <div class="alan"><label for="kkSifre">Yeni şifre</label><input id="kkSifre" type="password" autocomplete="new-password" required oninput="sifreIpucu()"></div>
         <div class="alan"><label for="kkSifre2">Yeni şifre (tekrar)</label><input id="kkSifre2" type="password" autocomplete="new-password" required oninput="sifreIpucu()"></div>
@@ -179,17 +179,17 @@ async function kodluSifreGonder(tur, form) {
   try {
     const r = await sunucu(tur === 'AKTIVASYON' ? 'hesapEtkinlestir' : 'sifreSifirla', $('#kkAdi').value, $('#kkKod').value, $('#kkSifre').value);
     if (!r.ok) throw r;
-    sessionStorage.removeItem('ms_taslak');
+    sessionStorage.removeItem('kr_taslak');
     oturumuBaslat(r.data);
     bildir(r.data.mesaj);
   } catch (e) { $('#kkHata').innerHTML = hataHTML(e); }
   finally { btn.disabled = false; }
 }
 function oturumuKapat(mesaj) {
-  S.token = null; S.veri = null; sessionStorage.removeItem('ms_token'); sessionStorage.removeItem('ms_veri');
+  S.token = null; S.veri = null; sessionStorage.removeItem('kr_token'); sessionStorage.removeItem('kr_veri');
   girisEkrani(mesaj);
 }
-function cikis() { sunucu('cikisYap', S.token).catch(() => {}); sessionStorage.removeItem('ms_taslak'); oturumuKapat('Çıkış yapıldı.'); }
+function cikis() { sunucu('cikisYap', S.token).catch(() => {}); sessionStorage.removeItem('kr_taslak'); oturumuKapat('Çıkış yapıldı.'); }
 function ustBilgi() {
   const k = S.veri.kullanici;
   $('#ust').classList.remove('gizli');
@@ -200,11 +200,11 @@ function ustBilgi() {
 function taslakKaydet() {
   const alanlar = {};
   document.querySelectorAll('#app input[id], #app select[id], #app textarea[id]').forEach((el) => { alanlar[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
-  sessionStorage.setItem('ms_taslak', JSON.stringify({ ekran: S.ekran, arg: S.arg, alanlar, istekId: S.formIstekId }));
+  sessionStorage.setItem('kr_taslak', JSON.stringify({ ekran: S.ekran, arg: S.arg, alanlar, istekId: S.formIstekId }));
 }
 function taslakGeriYukle() {
-  const t = JSON.parse(sessionStorage.getItem('ms_taslak') || 'null');
-  sessionStorage.removeItem('ms_taslak');
+  const t = JSON.parse(sessionStorage.getItem('kr_taslak') || 'null');
+  sessionStorage.removeItem('kr_taslak');
   if (!t || t.ekran === 'ana') return false;
   git(t.ekran, t.arg);
   S.formIstekId = t.istekId || S.formIstekId;
@@ -244,11 +244,11 @@ function anaEkran() {
   k += kutu('gecmis', '🕘', 'Hareket Geçmişi');
   if (rolde('ADMIN', 'DENETCI')) k += kutu('tutarlilik', '🧮', 'Veri Tutarlılık Kontrolü');
 
-  const b = JSON.parse(localStorage.getItem('ms_bekleyen') || 'null');
+  const b = JSON.parse(localStorage.getItem('kr_bekleyen') || 'null');
   const bekleyen = b && b.kullanici === S.veri.kullanici.kullaniciId ? `
     <div class="uyari-kutu"><strong>Sonucu belirsiz bir işleminiz var</strong> (${esc(b.islem)}, ${tarih(b.zaman)}).
       Bağlantı koptuğu için kaydedilip kaydedilmediği bilinmiyor. Tekrar göndermek güvenlidir — sunucu aynı isteği iki kez işlemez.
-      <div class="satir" style="margin-top:8px"><button class="ikincil" onclick="bekleyeniGonder(this)">Tekrar gönder</button><button class="tehlike" onclick="localStorage.removeItem('ms_bekleyen'); git('ana')">Yok say</button></div>
+      <div class="satir" style="margin-top:8px"><button class="ikincil" onclick="bekleyeniGonder(this)">Tekrar gönder</button><button class="tehlike" onclick="localStorage.removeItem('kr_bekleyen'); git('ana')">Yok say</button></div>
       <div id="bekleyenSonuc"></div></div>` : '';
   const ku = S.veri.kullanici;
   $('#app').innerHTML = `${bekleyen}<div class="karsilama">
@@ -261,7 +261,7 @@ function anaEkran() {
   if (rolde('ADMIN', 'BOLGE', 'MUDUR', 'PERSONEL', 'DEPO')) api('transferListesi', {}).then((t) => { const n = t.filter((x) => x.gelen).length; const r = $('#rzTransfer'); if (r && n) r.textContent = n; }).catch((e) => hataGoster(e));
 }
 async function bekleyeniGonder(btn) {
-  const b = JSON.parse(localStorage.getItem('ms_bekleyen'));
+  const b = JSON.parse(localStorage.getItem('kr_bekleyen'));
   try {
     const r = await islemGonder(b.islem, b.payload, btn);
     $('#bekleyenSonuc').innerHTML = `<div class="basari">${esc(r.mesaj)}</div>`;

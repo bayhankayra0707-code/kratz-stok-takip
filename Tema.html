@@ -1,0 +1,104 @@
+<style>
+  /* Tema.html — fotoğraflı sahne ve eklenti ekranlarının (galeri, büyüteç, fiş) görünümü. Yalnız görünüm. */
+  #sahne { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--zemin); }
+  #sahne img { position: absolute; display: block; mix-blend-mode: multiply; }
+  main { z-index: auto; }
+
+  /* Giriş: model tam sayfa, logo üzerinden geçer */
+  body:not(.iceride) main { position: static; max-width: none; }
+  @media (max-width: 899px) {
+    body:not(.iceride) #sahne { position: absolute; }
+    body:not(.iceride) #sahne img { top: 0; left: -38vw; width: 200vw; max-width: none; clip-path: inset(0 0 50vw 0); }
+    body:not(.iceride) main { padding-top: 70vw; }
+    .marka-ad { font-size: 25vw !important; }
+    .giris-kap > .kart { max-width: 480px; }
+    .marka .marka-alt { margin-top: 10vw; }
+  }
+  @media (min-width: 600px) and (max-width: 899px) {
+    body:not(.iceride) #sahne img { left: 0; width: 100vw; height: 50vh; object-fit: cover; object-position: 50% 6%; clip-path: none; }
+    body:not(.iceride) main { padding-top: 29vh; padding-bottom: 24px; }
+    .marka-ad { font-size: min(25vw, 22vh) !important; }
+    .marka .marka-alt { margin-top: 6vh; }
+  }
+  @media (min-width: 900px) {
+    body:not(.iceride) #sahne img { right: 0; bottom: 0; width: min(133.4vh, calc((100vw - 430px) * 1.15)); }
+    body:not(.iceride) main { padding: 0 5vw; }
+    .giris-kap { min-height: 100vh; display: flex; flex-direction: column; justify-content: flex-end; padding: 5vh 0; }
+    .marka-ad { font-size: min(15.5vw, 30vh) !important; }
+  }
+
+  /* İçeride: geniş ekranda sağda sabit moda karesi, telefonda sade zemin */
+  body.iceride #sahne img { display: none; }
+  @media (min-width: 1180px) {
+    body.iceride:not(.anasayfa) #sahne img { display: block; right: 0; top: 0; width: 27vw; height: 100vh; object-fit: cover; object-position: 41% 50%; }
+    body.iceride:not(.anasayfa) main { max-width: none; margin: 0 27vw 0 0; padding: 40px 4vw 96px; }
+    body.anasayfa main { max-width: none; padding: 0 4vw 96px; }
+    body.anasayfa .karsilama { margin: 0 -4vw; padding: 0 4vw 34px; height: calc(100vh - 210px); max-height: none; }
+  }
+  @media (max-width: 1179px) { body.anasayfa main { padding-top: 0; } .karsilama { margin: 0 -18px; } }
+  @media (min-width: 600px) and (max-width: 1179px) { .karsilama-ad { font-size: 12vw; } body.anasayfa main { max-width: none; } }
+  .karsilama-ust { text-shadow: 0 0 10px rgba(0,0,0,.7); }
+  .karsilama img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 52% 12%; }
+  .karsilama::after { content: ''; position: absolute; inset: 55% 0 0; background: linear-gradient(transparent, rgba(0,0,0,.72)); }
+
+  /* Galeri ve küçük fotoğraflar */
+  .tablo-kap td { white-space: nowrap; }
+  tr.tik td:first-child { white-space: nowrap; }
+  .renk-foto { width: 38px; height: 54px; border-radius: 0; margin-right: 12px; }
+  @media (max-width: 480px) { .renk-foto { width: 30px; height: 43px; margin-right: 8px; } .model-kart th, .model-kart td { padding-left: 5px; padding-right: 5px; } }
+  .foto-sayi { background: rgba(255,255,255,.86); color: #000; font: 700 .78rem/1.2 var(--sans); padding: 3px 0; }
+  .urun-vitrin.galerili { height: min(620px, 74vh); }
+  .galerili .foto { background: #ecebe8; }
+  .galerili .vitrin-yazi { max-width: 62%; padding: 0 0 16px 18px; }
+  .galerili .vitrin-yazi h2 { display: inline; background: var(--kart); box-decoration-break: clone; -webkit-box-decoration-break: clone; padding: 2px 10px; font-size: 2.2rem; letter-spacing: -.04em; line-height: 1.15; }
+  .g-ok { border-radius: 0; background: var(--kart); color: #000; box-shadow: none; }
+  .g-ok:hover:not(:disabled) { background: #000; color: #fff; }
+  .g-sol { left: 0; } .g-sag { right: 0; }
+  .g-sayi { background: var(--kart); color: #000; border-radius: 0; font-weight: 700; right: 0; top: 0; padding: 6px 12px; }
+
+  /* Büyüteç: karanlık yerine aydınlık stüdyo */
+  #buyutec { background: #ecebe8; color: #000; }
+  .b-cubuk { background: var(--kart); border-top: 1px solid var(--cizgi); }
+  .b-cubuk button { background: none; color: #000; border-radius: 0; border: 1px solid #000; font-weight: 700; }
+  .b-cubuk button:hover:not(:disabled) { background: #000; color: #fff; }
+  #bKapat, .b-yan, #bSayi { background: var(--kart); color: #000; border: 0; border-radius: 0; font-weight: 700; }
+  #bKapat { right: 0; top: 0; } #bSayi { left: 0; top: 0; padding: 10px 14px; }
+  #bOnceki { left: 0; } #bSonraki { right: 0; }
+  #bKucuk { background: var(--kart); padding: 12px 12px 2px; }
+  #bKucuk button { border-radius: 0; border: 0; border-bottom: 2px solid transparent; }
+  #bKucuk button.secili { border-color: #000; }
+
+  /* Fiş penceresi */
+  .fis-ust { background: var(--kart); color: #000; border-bottom: 1px solid #000; }
+  .fis-ust strong { font-family: var(--sans); font-weight: 800; font-size: 1.4rem; }
+  .fis-kod { font-weight: 700; letter-spacing: 0; }
+  .fis-kart h3.fis-kod { font-family: var(--sans); font-weight: 800; font-size: clamp(1.4rem, 6.4vw, 2rem); white-space: nowrap; }
+  #fisBildirim { background: #000; border-radius: 0; box-shadow: none; }
+  #fisBildirim .ikincil { background: #fff; }
+  #fisBildirim .ikincil:hover { background: var(--ana-acik); color: #000; }
+  @media print { #sahne { display: none !important; } }
+</style>
+
+<div id="sahne" aria-hidden="true"><img src="https://images.unsplash.com/photo-1603189343302-e603f7add05a?auto=format&amp;fit=crop&amp;w=1800&amp;q=80" alt="" onerror="this.remove()"></div>
+<div id="karsilamaFoto" class="gizli" aria-hidden="true"><img src="https://images.unsplash.com/photo-1645561305502-63a9ba09ab09?auto=format&amp;fit=crop&amp;w=2000&amp;q=80" alt="" onerror="this.remove()"></div>
+
+<script>
+/* Tema.html — en son yüklenir. Ekran fonksiyonlarını değiştirmez, yalnızca çıktıyı süsler. */
+(() => {
+  'use strict';
+  const eskiAna = window.anaEkran;
+  window.anaEkran = function () {
+    eskiAna();
+    const a = $('.karsilama-ad'), k = $('.karsilama'), f = $('#karsilamaFoto img');
+    if (a) a.textContent = a.textContent.replace('👋', '').trim();
+    if (k && f) k.prepend(f.cloneNode());
+  };
+  const isle = () => {
+    document.body.classList.toggle('iceride', !$('#ust').classList.contains('gizli'));
+    document.body.classList.toggle('anasayfa', !!$('#app .karsilama'));
+  };
+  new MutationObserver(isle).observe($('#ust'), { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(isle).observe($('#app'), { childList: true });
+  isle();
+})();
+</script>

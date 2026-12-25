@@ -31,6 +31,7 @@ Google Apps Script (sunucu ve web yayını), Google Sheets (veritabanı), HTML/C
 | Uygulama.html | Ana ekranlar ve istemci mantığı |
 | Fotograflar.html | Ürün fotoğraf listesi |
 | Eklentiler.html | Galeri, büyüteç, fiş ekranı |
+| Tema.html | Giriş ve ana ekran fotoğrafları, son görünüm ayarları |
 
 ## Kurulum
 

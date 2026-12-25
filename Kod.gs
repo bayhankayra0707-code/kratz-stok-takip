@@ -451,7 +451,7 @@ function sifreBelirle_(kullaniciAdi, yeniSifre) {
 /**
  * Hesap.gs — Personel hesabı yaşam döngüsü (docs/ANALIZ.md §2.4).
  *
- *  1) Şirket (ADMIN / MUDUR) personeli tanımlar → sistem KULLANICI ADI (personel no, ör. ms26011)
+ *  1) Şirket (ADMIN / MUDUR) personeli tanımlar → sistem KULLANICI ADI (personel no, ör. kr26011)
  *     ve tek kullanımlık AKTİVASYON KODU üretir. Kod yalnızca o an bir kez gösterilir.
  *  2) Personel "Hesabımı oluştur" ekranında kullanıcı adı + aktivasyon kodu + kendi seçtiği şifre ile hesabını açar.
  *     Kodu olmayan kimse (personel olmayan biri) hesap açamaz; kullanıcı adını bilmek yetmez.
@@ -589,12 +589,12 @@ function kullaniciListesi_(yonetici) {
     });
 }
 
-/** Personel no: "ms" + yılın son 2 hanesi + 3 haneli sıra (ms26011). Benzersiz ve tahmini zor olmaması sorun değil: asıl güvenlik koddadır. */
+/** Personel no: "kr" + yılın son 2 hanesi + 3 haneli sıra (kr26011). Benzersiz ve tahmini zor olmaması sorun değil: asıl güvenlik koddadır. */
 function yeniKullaniciAdi_(kullanicilar) {
   const yil = Utilities.formatDate(new Date(), SAAT_DILIMI, 'yy');
-  const on = 'ms' + yil;
+  const on = 'kr' + yil;
   let maks = 0;
-  kullanicilar.forEach(function (k) { const m = String(k.kullaniciAdi).match(/^ms(\d{2})(\d{3})$/); if (m && 'ms' + m[1] === on) maks = Math.max(maks, Number(m[2])); });
+  kullanicilar.forEach(function (k) { const m = String(k.kullaniciAdi).match(/^kr(\d{2})(\d{3})$/); if (m && 'kr' + m[1] === on) maks = Math.max(maks, Number(m[2])); });
   return on + ('00' + (maks + 1)).slice(-3);
 }
 function yeniKullaniciId_(kullanicilar) {
@@ -1429,7 +1429,7 @@ function kurulum() {
   if (bosMu(SAYFA.URUN)) topluYaz_(SAYFA.URUN, veri.urunler);
   // Kullanıcılar: tabloda OLMAYAN örnek hesaplar eklenir (eski kurulumlara yeni personel de eklenebilsin).
   //  - Demo hesapları (admin, mudur.ist1 ...): şifre = DEMO_SIFRE, hemen kullanılabilir.
-  //  - Yeni personel (ms26001...): şifresiz "DAVETLI" hesap + aktivasyon kodu. Kodlar yalnızca günlüğe yazılır.
+  //  - Yeni personel (kr26001...): şifresiz "DAVETLI" hesap + aktivasyon kodu. Kodlar yalnızca günlüğe yazılır.
   const mevcutlar = tumKayitlar_(SAYFA.KULLANICI);
   const mevcut = mevcutlar.map(function (k) { return k.kullaniciAdi; });
   // Eski kurulumdaki DEMO hesapların rol/lokasyonu örnek veriyle eşitlenir (ör. bolge.marmara: MUDUR → BOLGE). Şifreye dokunulmaz.
@@ -1487,12 +1487,12 @@ function ornekVeriyiSifirla() {
 }
 
 /**
- * CANLIYA GEÇİŞ — dışarıdan aktarılmış bir tabloyu (ör. yerel denemeden alınan "ModaStok - Tüm Veriler") canlı sisteme hazırlar.
+ * CANLIYA GEÇİŞ — dışarıdan aktarılmış bir tabloyu (ör. yerel denemeden alınan "Kratz - Tüm Veriler") canlı sisteme hazırlar.
  * Editörden BİR KEZ çalıştırılır. Ürün, stok, hareket, lokasyon vb. veriye DOKUNMAZ.
  *  - Eksik sayfa/başlık varsa kurulum() tamamlar (dolu sayfaları atlar).
  *  - Aktarılan şifre/kod özetleri bu ortamda üretilmediği için geçersizdir; bu yüzden:
  *      demo hesapları (admin, mudur.ist1 ...)  → şifre = DEMO_SIFRE
- *      diğer tüm hesaplar (ms26001 ... ve ekrandan eklenenler) → şifre silinir, YENİ aktivasyon kodu üretilir
+ *      diğer tüm hesaplar (kr26001 ... ve ekrandan eklenenler) → şifre silinir, YENİ aktivasyon kodu üretilir
  *  - Yeni kodlar "DavetKodlari" sayfasına ve Yürütme günlüğüne yazılır. Tekrar çalıştırılırsa kodlar yeniden üretilir.
  */
 function canliyaGec() {
@@ -1654,16 +1654,16 @@ function ornekVeri_() {
     ['U008', 'personel.ank1',  'Çankaya Satış Danışmanı',   ROL.PERSONEL, 'ANK-01'],
     ['U009', 'bolge.marmara',  'Marmara Bölge Müdürü',      ROL.BOLGE,    'IST-01,IST-02,BRS-01,KOC-01'],
     // Yeni işe alınan personel (sentetik isimler): şirket kullanıcı adını (personel no) verdi, şifreyi kendileri belirleyecek.
-    ['U010', 'ms26001', 'Ayşe Yılmaz',   ROL.PERSONEL, 'IST-01', true],
-    ['U011', 'ms26002', 'Mehmet Kaya',   ROL.PERSONEL, 'IST-02', true],
-    ['U012', 'ms26003', 'Zeynep Demir',  ROL.PERSONEL, 'ANK-01', true],
-    ['U013', 'ms26004', 'Burak Şahin',   ROL.PERSONEL, 'ANK-02', true],
-    ['U014', 'ms26005', 'Elif Çelik',    ROL.PERSONEL, 'IZM-01', true],
-    ['U015', 'ms26006', 'Can Arslan',    ROL.PERSONEL, 'MRK-01', true],
-    ['U016', 'ms26007', 'Selin Koç',     ROL.ONLINE,   'MRK-01', true],
-    ['U017', 'ms26008', 'Emre Aydın',    ROL.PERSONEL, 'BRS-01', true],
-    ['U018', 'ms26009', 'Deniz Öztürk',  ROL.MUDUR,    'IZM-02', true],
-    ['U019', 'ms26010', 'Ece Yıldız',    ROL.PERSONEL, 'ANT-01', true],
+    ['U010', 'kr26001', 'Ayşe Yılmaz',   ROL.PERSONEL, 'IST-01', true],
+    ['U011', 'kr26002', 'Mehmet Kaya',   ROL.PERSONEL, 'IST-02', true],
+    ['U012', 'kr26003', 'Zeynep Demir',  ROL.PERSONEL, 'ANK-01', true],
+    ['U013', 'kr26004', 'Burak Şahin',   ROL.PERSONEL, 'ANK-02', true],
+    ['U014', 'kr26005', 'Elif Çelik',    ROL.PERSONEL, 'IZM-01', true],
+    ['U015', 'kr26006', 'Can Arslan',    ROL.PERSONEL, 'MRK-01', true],
+    ['U016', 'kr26007', 'Selin Koç',     ROL.ONLINE,   'MRK-01', true],
+    ['U017', 'kr26008', 'Emre Aydın',    ROL.PERSONEL, 'BRS-01', true],
+    ['U018', 'kr26009', 'Deniz Öztürk',  ROL.MUDUR,    'IZM-02', true],
+    ['U019', 'kr26010', 'Ece Yıldız',    ROL.PERSONEL, 'ANT-01', true],
     // Diğer roller (kimlik kurulumda sıradaki boş numaradan verilir)
     ['', 'bolge.ege',      'Ege-Akdeniz Bölge Müdürü',   ROL.BOLGE,   'IZM-01,IZM-02,MAN-01,ANT-01,MER-01,ADA-01,HAT-01'],
     ['', 'bolge.anadolu',  'İç Anadolu Bölge Müdürü',    ROL.BOLGE,   'ANK-01,ANK-02,KON-01,KAY-01'],

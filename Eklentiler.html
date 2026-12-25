@@ -125,12 +125,12 @@
   function yedekGorsel(u) {
     const ad = kucuk([u.urunAdi, u.altKategori, u.kategori].join(' ')), renkAdi = kucuk(u.renk);
     const bul = (m) => RENK.find((r) => m.indexOf(r[0]) >= 0);
-    const renk = (bul(renkAdi) || bul(kucuk(u.urunAdi)) || ['', '#b9b3c9'])[1];
+    const renk = (bul(renkAdi) || bul(kucuk(u.urunAdi)) || ['', '#b5b5b0'])[1];
     const yol = SEKIL.find((s) => s[0].test(ad))[1];
     const ns = 'http:' + '/' + '/www.w3.org/2000/svg';
-    const svg = '<svg xmlns="' + ns + '" width="800" height="1000" viewBox="0 0 200 250"><rect width="200" height="250" fill="#ebe7ef"/>' +
+    const svg = '<svg xmlns="' + ns + '" width="800" height="1000" viewBox="0 0 200 250"><rect width="200" height="250" fill="#ecebe8"/>' +
       '<path d="' + yol + '" fill="' + renk + '" stroke="#00000030" stroke-width="1.5" stroke-linejoin="round"/>' +
-      '<text x="100" y="236" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#5d5870">' + esc(u.renk || '') + '</text></svg>';
+      '<text x="100" y="236" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#62625f">' + esc(u.renk || '') + '</text></svg>';
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   }
   /* error olayı yakalama aşamasında tutulur; mevcut onerror="this.remove()" çalışmadan yedek görsel konur. */
